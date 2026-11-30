@@ -13,12 +13,31 @@ import { ProfessionalGalleryModel } from "./ProfessionalGallery";
 import { ProfessionalAvailabilityModel } from "./ProfessionalAvailability";
 import { ProfessionalAvailabilityLockModel } from "./ProfessionalAvailabilityLock";
 import { AppointmentModel } from "./Appointment";
+import { DisputeModel } from "./Dispute";
+import { IdentityVerificationModel } from "./IdentityVerification";
 import { AdminServiceOrderModel } from "./AdminServiceOrder";
 import { UserTokenModel } from "./UserToken";
 import { FavoriteModel } from "./Favorite";
 import { ChatRoomModel } from "./ChatRoom";
+import { BotChatSessionModel } from "./BotChatSession";
+import { BotChatMessageModel } from "./BotChatMessage";
+import { AppointmentAuditLogModel } from "./AppointmentAuditLog";
+import TicketModel from "./Ticket";                    // Adicione isso
+import TicketMessageModel from "./TicketMessage";      // E isso
 
 export function initializeAssociations() {
+  AppointmentModel.hasOne(DisputeModel, { foreignKey: "appointment_id", as: "Dispute" });
+  DisputeModel.belongsTo(AppointmentModel, { foreignKey: "appointment_id", as: "Appointment" });
+
+  ProfessionalModel.hasMany(IdentityVerificationModel, {
+    foreignKey: "professional_id",
+    as: "IdentityVerifications",
+  });
+  IdentityVerificationModel.belongsTo(ProfessionalModel, {
+    foreignKey: "professional_id",
+    as: "Professional",
+  });
+
   // User associations
   UserModel.hasOne(ClientModel, {
     foreignKey: "user_id",
@@ -308,5 +327,92 @@ export function initializeAssociations() {
   ChatRoomModel.belongsTo(ServiceModel, {
     foreignKey: "service_id",
     as: "Service",
+  });
+
+  // Bot Chatbot associations
+  UserModel.hasMany(BotChatSessionModel, {
+    foreignKey: "user_id",
+    as: "BotSessions",
+  });
+
+  BotChatSessionModel.belongsTo(UserModel, {
+    foreignKey: "user_id",
+    as: "User",
+  });
+
+  BotChatSessionModel.hasMany(BotChatMessageModel, {
+    foreignKey: "session_id",
+    as: "Messages",
+  });
+
+  BotChatMessageModel.belongsTo(BotChatSessionModel, {
+    foreignKey: "session_id",
+    as: "Session",
+  });
+
+  BotChatSessionModel.belongsTo(AppointmentModel, {
+    foreignKey: "appointment_id",
+    as: "Appointment",
+  });
+
+  // Appointment Audit Log associations
+  AppointmentModel.hasMany(AppointmentAuditLogModel, {
+    foreignKey: "appointment_id",
+    as: "AuditLogs",
+  });
+
+  AppointmentAuditLogModel.belongsTo(AppointmentModel, {
+    foreignKey: "appointment_id",
+    as: "Appointment",
+  });
+
+  AppointmentAuditLogModel.belongsTo(UserModel, {
+    foreignKey: "user_id",
+    as: "User",
+  });
+
+  TicketModel.belongsTo(UserModel, {
+    foreignKey: "user_id",
+    as: "requester",
+  });
+
+  TicketModel.belongsTo(UserModel, {
+    foreignKey: "admin_id",
+    as: "assignee",
+  });
+
+  TicketModel.belongsTo(AppointmentModel, {
+    foreignKey: "appointment_id",
+    as: "appointment",
+  });
+
+  UserModel.hasMany(TicketModel, {
+    foreignKey: "user_id",
+    as: "openedTickets",
+  });
+
+  UserModel.hasMany(TicketModel, {
+    foreignKey: "admin_id",
+    as: "assignedTickets",
+  });
+
+  AppointmentModel.hasMany(TicketModel, {
+    foreignKey: "appointment_id",
+    as: "tickets",
+  });
+
+  TicketModel.hasMany(TicketMessageModel, {
+    foreignKey: "ticket_id",
+    as: "messages",
+  });
+
+  TicketMessageModel.belongsTo(TicketModel, {
+    foreignKey: "ticket_id",
+    as: "ticket",
+  });
+
+  TicketMessageModel.belongsTo(UserModel, {
+    foreignKey: "author_id",
+    as: "author",
   });
 }

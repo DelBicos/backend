@@ -7,6 +7,14 @@ import { UserModel } from "../models/User";
 import { ChatMessage, IChatMessage } from "../models/ChatMessage";
 import { syncChatRoomsForUser } from "../utils/chatRoom";
 import { isChatMongoReady } from "../config/database";
+import logger from "../utils/logger";
+
+const DEFAULT_CHAT_ROOMS_LIMIT = 50;
+const MAX_CHAT_ROOMS_LIMIT = 100;
+const CHAT_ROOMS_SYNC_COOLDOWN_MS = 5 * 60 * 1000;
+
+const lastChatRoomsSyncAtByUser = new Map<number, number>();
+const inFlightChatRoomsSyncByUser = new Map<number, Promise<void>>();
 
 export class ChatMongoUnavailableError extends Error {
   constructor() {
@@ -60,7 +68,7 @@ export interface ChatMessageDTO {
  * Resolve os perfis (client/professional) de um usuário.
  */
 export async function resolveParticipant(
-  userId: number
+  userId: number,
 ): Promise<ChatParticipant> {
   const [client, professional] = await Promise.all([
     ClientModel.findOne({ where: { user_id: userId } }),
@@ -79,7 +87,7 @@ export async function resolveParticipant(
  */
 export async function assertParticipant(
   roomId: number,
-  userId: number
+  userId: number,
 ): Promise<{ room: ChatRoomModel; role: ChatRole } | null> {
   const room = await ChatRoomModel.findByPk(roomId);
   if (!room) return null;
@@ -95,7 +103,7 @@ export async function assertParticipant(
   return null;
 }
 
-const mapMessage = (doc: IChatMessage & { _id: any }): ChatMessageDTO => ({
+const mapMessage = (doc: IChatMessage & { _id: unknown }): ChatMessageDTO => ({
   id: String(doc._id),
   room_id: doc.room_id,
   client_message_uuid: doc.client_message_uuid,
@@ -106,18 +114,59 @@ const mapMessage = (doc: IChatMessage & { _id: any }): ChatMessageDTO => ({
   created_at: doc.created_at,
 });
 
+function normalizeRoomsLimit(limit?: number): number {
+  if (!Number.isFinite(limit)) return DEFAULT_CHAT_ROOMS_LIMIT;
+  const parsedLimit = Math.trunc(Number(limit));
+  if (parsedLimit < 1) return DEFAULT_CHAT_ROOMS_LIMIT;
+  return Math.min(parsedLimit, MAX_CHAT_ROOMS_LIMIT);
+}
+
+function scheduleChatRoomsSync(userId: number): void {
+  if (inFlightChatRoomsSyncByUser.has(userId)) return;
+
+  const now = Date.now();
+  const lastSyncAt = lastChatRoomsSyncAtByUser.get(userId) ?? 0;
+  if (now - lastSyncAt < CHAT_ROOMS_SYNC_COOLDOWN_MS) return;
+
+  const syncTask = syncChatRoomsForUser(userId)
+    .catch((error) => {
+      logger.warn("Falha no sync assíncrono de salas de chat", {
+        userId,
+        error,
+      });
+    })
+    .finally(() => {
+      inFlightChatRoomsSyncByUser.delete(userId);
+      lastChatRoomsSyncAtByUser.set(userId, Date.now());
+    });
+
+  inFlightChatRoomsSyncByUser.set(userId, syncTask);
+}
+
 /**
  * Lista as salas de chat do usuário com dados do correspondente e última mensagem.
  */
-export async function listRooms(userId: number): Promise<ChatRoomListItem[]> {
+type ParticipantUser = { id: number; name: string; avatar_uri?: string | null };
+type RoomWithParticipants = ChatRoomModel & {
+  Service?: { title: string };
+  Client?: { User?: ParticipantUser };
+  Professional?: { User?: ParticipantUser };
+};
+
+export async function listRooms(
+  userId: number,
+  options?: { limit?: number },
+): Promise<ChatRoomListItem[]> {
   const { clientId, professionalId } = await resolveParticipant(userId);
 
   if (clientId === null && professionalId === null) return [];
 
-  // Garante salas para agendamentos existentes (criados antes do chat ou sem sala)
-  await syncChatRoomsForUser(userId);
+  // O sync roda em background para não bloquear a leitura em contas com histórico grande.
+  scheduleChatRoomsSync(userId);
 
-  const orConditions: any[] = [];
+  const limit = normalizeRoomsLimit(options?.limit);
+
+  const orConditions: Record<string, number>[] = [];
   if (clientId !== null) orConditions.push({ client_id: clientId });
   if (professionalId !== null)
     orConditions.push({ professional_id: professionalId });
@@ -159,24 +208,11 @@ export async function listRooms(userId: number): Promise<ChatRoomListItem[]> {
       [literal("last_message_at IS NULL"), "ASC"],
       ["last_message_at", "DESC"],
     ],
+    limit,
   });
 
-  // Garante arquivadas no fim e mais recentes no topo (dentro de cada grupo)
-  rooms.sort((a, b) => {
-    if (a.status !== b.status) {
-      return a.status === "active" ? -1 : 1;
-    }
-    const aTime = a.last_message_at
-      ? new Date(a.last_message_at).getTime()
-      : 0;
-    const bTime = b.last_message_at
-      ? new Date(b.last_message_at).getTime()
-      : 0;
-    return bTime - aTime;
-  });
-
-  return rooms.map((room) => {
-    const data: any = room;
+  return (rooms as RoomWithParticipants[]).map((room) => {
+    const data = room;
     const isClient = clientId !== null && room.client_id === clientId;
     // O correspondente é o "outro lado" da conversa
     const correspondentUser = isClient
@@ -208,11 +244,11 @@ export async function listRooms(userId: number): Promise<ChatRoomListItem[]> {
 export async function getMessages(
   roomId: number,
   cursor?: string,
-  limit = 20
+  limit = 20,
 ): Promise<{ messages: ChatMessageDTO[]; nextCursor: string | null }> {
   assertChatMongoReady();
 
-  const query: any = { room_id: roomId };
+  const query: { room_id: number; sent_at?: { $lt: Date } } = { room_id: roomId };
   if (cursor) {
     const cursorDate = new Date(cursor);
     if (!isNaN(cursorDate.getTime())) {
@@ -220,16 +256,16 @@ export async function getMessages(
     }
   }
 
+  // Ordena por um campo só: o Cosmos DB (API Mongo) recusa ordenação por
+  // vários campos sem um índice composto idêntico, e o histórico voltava 500.
   const docs = await ChatMessage.find(query)
-    .sort({ sent_at: -1, _id: -1 })
+    .sort({ sent_at: -1 })
     .limit(limit)
-    .lean<(IChatMessage & { _id: any })[]>();
+    .lean<(IChatMessage & { _id: unknown })[]>();
 
   const messages = docs.map(mapMessage);
   const nextCursor =
-    docs.length === limit
-      ? docs[docs.length - 1].sent_at.toISOString()
-      : null;
+    docs.length === limit ? docs[docs.length - 1].sent_at.toISOString() : null;
 
   return { messages, nextCursor };
 }
@@ -253,7 +289,7 @@ export async function persistMessage(params: {
 
   const existing = await ChatMessage.findOne({
     client_message_uuid: clientMessageUuid,
-  }).lean<(IChatMessage & { _id: any }) | null>();
+  }).lean<(IChatMessage & { _id: unknown }) | null>();
 
   if (existing) {
     return { message: mapMessage(existing), isNew: false };
@@ -275,11 +311,11 @@ export async function persistMessage(params: {
       last_message_at: sentAt,
       last_sender_user_id: senderUserId,
     },
-    { where: { id: roomId } }
+    { where: { id: roomId } },
   );
 
   return {
-    message: mapMessage(created.toObject() as IChatMessage & { _id: any }),
+    message: mapMessage(created.toObject() as IChatMessage & { _id: unknown }),
     isNew: true,
   };
 }

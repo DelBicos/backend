@@ -14,16 +14,19 @@ import { logError } from "../utils/logger";
  */
 export const getChatRooms = async (
   req: AuthenticatedRequest,
-  res: Response
+  res: Response,
 ) => {
   try {
     if (!req.user) {
       return res.status(401).json({ error: "Usuário não autenticado" });
     }
 
-    const rooms = await listRooms(req.user.id);
+    const limitRaw = Number(req.query.limit);
+    const limit = Number.isFinite(limitRaw) ? limitRaw : undefined;
+
+    const rooms = await listRooms(req.user.id, { limit });
     return res.json(rooms);
-  } catch (error: any) {
+  } catch (error) {
     logError("Erro ao listar salas de chat", error);
     return res.status(500).json({ error: "Erro ao listar salas de chat" });
   }
@@ -35,7 +38,7 @@ export const getChatRooms = async (
  */
 export const getChatMessages = async (
   req: AuthenticatedRequest,
-  res: Response
+  res: Response,
 ) => {
   try {
     if (!req.user) {
@@ -68,7 +71,7 @@ export const getChatMessages = async (
       room_status: participant.room.status,
       role: participant.role,
     });
-  } catch (error: any) {
+  } catch (error) {
     if (error instanceof ChatMongoUnavailableError) {
       return res.status(503).json({ error: error.message });
     }
