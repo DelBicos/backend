@@ -83,6 +83,9 @@ const WALK_SKIP = new Set([
   '.expo',
   'web-build',
 ]);
+// Git worktrees created inside the repository are separate checkouts with
+// their own tracked rules. Walking into them would quarantine those files.
+const WALK_SKIP_PATHS = new Set(['.claude/worktrees']);
 const PLAN_NAME = /(^|[^a-z])(plan|plano|planos|continuar|handoff|hand-off)([^a-z]|$)/i;
 
 const toPosix = (p) => p.split(path.sep).join('/');
@@ -318,6 +321,7 @@ function walkInstructionFiles(relDir = '') {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (WALK_SKIP.has(entry.name)) continue;
     const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
+    if (WALK_SKIP_PATHS.has(rel)) continue;
     if (entry.isDirectory()) {
       if (entry.name === '.clinerules') found.push(rel);
       else found.push(...walkInstructionFiles(rel));
