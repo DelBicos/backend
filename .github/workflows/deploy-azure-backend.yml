@@ -14,6 +14,12 @@ on:
       - stag
   workflow_dispatch:
 
+# Um deploy por branch de cada vez. Dois deploys juntos no mesmo App Service
+# ou na mesma storage falham com 409 (Conflict); o segundo espera o primeiro.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
