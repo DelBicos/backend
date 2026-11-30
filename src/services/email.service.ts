@@ -1,4 +1,10 @@
-import { getSenderAddress, getSmtpTransporter } from "../config/mailer";
+import fs from "fs";
+import {
+  EMAIL_LOGO_CID,
+  EMAIL_LOGO_PATH,
+  getSenderAddress,
+  getSmtpTransporter,
+} from "../config/mailer";
 import { sendViaAzureFunction } from "../utils/azureEmailFunction";
 
 import logger, { logError } from "../utils/logger";
@@ -20,8 +26,14 @@ async function sendViaSmtp({ to, subject, html }: EmailParams): Promise<boolean>
     logger.error("Remetente de e-mail não configurado");
     return false;
   }
+  // A logo so vai anexada quando o HTML a usa e o arquivo existe; sem ela, o
+  // cliente de e-mail mostra o texto alternativo da imagem.
+  const usesLogo = html.includes(`cid:${EMAIL_LOGO_CID}`) && fs.existsSync(EMAIL_LOGO_PATH);
+  const attachments = usesLogo
+    ? [{ filename: "delbicos.png", path: EMAIL_LOGO_PATH, cid: EMAIL_LOGO_CID }]
+    : undefined;
   try {
-    await transporter.sendMail({ from, to, subject, html });
+    await transporter.sendMail({ from, to, subject, html, ...(attachments ? { attachments } : {}) });
     return true;
   } catch (error) {
     // Nao registra destinatario nem conteudo da mensagem.

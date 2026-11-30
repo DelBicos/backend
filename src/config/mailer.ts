@@ -1,3 +1,4 @@
+import path from "path";
 import nodemailer, { Transporter } from "nodemailer";
 import dotenv from "dotenv";
 
@@ -62,6 +63,15 @@ export function getSmtpTransporter(): Transporter | null {
   }
   return cached.transporter;
 }
+
+/**
+ * Logo do cabecalho dos e-mails, anexada como imagem embutida (cid): os
+ * clientes de e-mail bloqueiam imagens externas por padrao, a embutida aparece
+ * direto. O caminho parte da raiz do projeto porque o build (dist/) nao copia
+ * src/assets; o deploy no Azure e na Render publica o repositorio inteiro.
+ */
+export const EMAIL_LOGO_CID = "delbicos-logo";
+export const EMAIL_LOGO_PATH = path.join(process.cwd(), "src", "assets", "DelBicos_LogoH.png");
 
 /** Remetente: SENDER_EMAIL_VERIFICADO ou a propria conta SMTP. */
 export function getSenderAddress(): string | null {
