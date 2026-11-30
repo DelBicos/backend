@@ -4,6 +4,9 @@ jest.mock("../../services/botConversation.service", () => ({
   getSessionHistory: jest.fn(),
   getActiveSessionHistory: jest.fn(),
 }));
+jest.mock("../../services/bot/guestChat.service", () => ({
+  processGuestMessage: jest.fn(),
+}));
 jest.mock("../../models/Appointment", () => ({ AppointmentModel: { findOne: jest.fn() } }));
 jest.mock("../../models/Client", () => ({ ClientModel: { findOne: jest.fn() } }));
 jest.mock("../../utils/logger", () => ({
@@ -17,6 +20,7 @@ import {
   getSessionHistory,
   processMessage,
 } from "../../services/botConversation.service";
+import { processGuestMessage } from "../../services/bot/guestChat.service";
 import { AppointmentModel } from "../../models/Appointment";
 import { ClientModel } from "../../models/Client";
 import { logError } from "../../utils/logger";
@@ -25,6 +29,7 @@ import {
   getBotAppointmentStatus,
   getBotSession,
   sendBotMessage,
+  sendGuestBotMessage,
 } from "../botChat.controller";
 import { mockReq, mockRes, type MockResponse } from "./handlerTestUtils";
 
@@ -330,5 +335,55 @@ describe("getBotAppointmentStatus", () => {
     expect(res.json).toHaveBeenCalledWith(
       expect.objectContaining({ paid: true, payment_status: "paid", poll_after_ms: null }),
     );
+  });
+});
+
+describe("sendGuestBotMessage", () => {
+  const send = async (body: Record<string, unknown>) => {
+    const res = mockRes();
+    await sendGuestBotMessage(mockReq({ body }), res);
+    return res;
+  };
+
+  it("responde sem login e repassa o fuso", async () => {
+    (processGuestMessage as jest.Mock).mockResolvedValue({
+      message: "Encontrei estes serviços",
+      state: "VISITANTE",
+      requiresLogin: true,
+      serviceOptions: ["Limpeza", "Faxina"],
+    });
+
+    const res = await send({ message: " limpeza ", timezone: "America/Sao_Paulo" });
+
+    expect(processGuestMessage).toHaveBeenCalledWith("limpeza", "America/Sao_Paulo");
+    expect(res.status).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith({
+      message: "Encontrei estes serviços",
+      state: "VISITANTE",
+      requires_login: true,
+      service_options: ["Limpeza", "Faxina"],
+    });
+  });
+
+  it.each([[undefined], [42], ["   "]])("recusa mensagem ausente ou vazia (%p)", async (message) => {
+    const res = await send({ message });
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(processGuestMessage).not.toHaveBeenCalled();
+  });
+
+  it("recusa mensagem acima de 2000 caracteres", async () => {
+    const res = await send({ message: "a".repeat(2001) });
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({ error: "Mensagem muito longa (máx. 2000 caracteres)" });
+  });
+
+  it("devolve 500 quando o assistente falha", async () => {
+    (processGuestMessage as jest.Mock).mockRejectedValue(new Error("nlu fora"));
+
+    const res = await send({ message: "oi" });
+
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.json).toHaveBeenCalledWith({ error: "Erro interno ao processar mensagem" });
+    expect(logError).toHaveBeenCalled();
   });
 });

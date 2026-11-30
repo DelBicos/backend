@@ -11,13 +11,14 @@ import {
   getBotSession,
   getActiveBotSession,
   getBotAppointmentStatus,
+  sendGuestBotMessage,
 } from "../controllers/botChat.controller";
 
 import { asHandler } from "../utils/asHandler";
 /**
- * Rate limiter exclusivo para o endpoint do chatbot.
- * Limite: 30 mensagens por minuto por usuário autenticado.
- * Keyed pelo user ID (req.user.id) para isolar por conta, não por IP.
+ * Rate limiter exclusivo para os endpoints de mensagem do chatbot.
+ * Limite: 30 mensagens por minuto por usuário autenticado, ou por IP para
+ * visitantes (rota pública /bot/guest/message).
  */
 const botMessageRateLimit = rateLimit({
   windowMs: 60 * 1000, // janela de 1 minuto
@@ -66,6 +67,18 @@ chatRouter.post(
   authMiddleware,
   botMessageRateLimit,
   asHandler(sendBotMessage),
+);
+
+/**
+ * @route   POST /api/chat/bot/guest/message
+ * @desc    Assistente para visitantes: sem sessão, mostra serviços e pede login
+ * @access  Public (limitado por IP)
+ * @body    { message: string, timezone?: string }
+ */
+chatRouter.post(
+  "/bot/guest/message",
+  botMessageRateLimit,
+  asHandler(sendGuestBotMessage),
 );
 
 /**
