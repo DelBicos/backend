@@ -1,4 +1,4 @@
-import { Response } from "express";
+import { Request, Response } from "express";
 import { AuthenticatedRequest } from "../interfaces/authentication.interface";
 import {
   processMessage,
@@ -13,7 +13,25 @@ import {
   getAppointmentStatusMessage,
 } from "../services/botAppointmentStatus.helpers";
 
+import { processGuestMessage } from "../services/bot/guestChat.service";
+
 import { errorMessage } from "../utils/errors.util";
+
+/** Valida o texto enviado ao assistente (logado ou visitante). */
+function parseBotMessage(message: unknown): { text: string } | { error: string } {
+  if (!message || typeof message !== "string" || message.trim().length === 0) {
+    return { error: "O campo 'message' é obrigatório e não pode estar vazio" };
+  }
+  // Remove caracteres de controle (exceto \n e \t) para evitar dados malformados no banco ou classificador.
+  const text = message.replace(/[^\P{C}\n\t]/gu, "").trim();
+  if (text.length === 0) {
+    return { error: "Mensagem contém apenas caracteres inválidos" };
+  }
+  if (text.length > 2000) {
+    return { error: "Mensagem muito longa (máx. 2000 caracteres)" };
+  }
+  return { text };
+}
 /**
  * POST /api/chat/bot/message
  *
@@ -39,17 +57,9 @@ export const sendBotMessage = async (
     timezone?: unknown;
   };
 
-  if (!message || typeof message !== "string" || message.trim().length === 0) {
-    return res.status(400).json({ error: "O campo 'message' é obrigatório e não pode estar vazio" });
-  }
-  // Remove caracteres de controle (exceto \n e \t) para evitar dados malformados no banco ou classificador.
-  const cleanMessage = message.replace(/[^\P{C}\n\t]/gu, "").trim();
-  if (cleanMessage.length === 0) {
-    return res.status(400).json({ error: "Mensagem contém apenas caracteres inválidos" });
-  }
-  if (cleanMessage.length > 2000) {
-    return res.status(400).json({ error: "Mensagem muito longa (máx. 2000 caracteres)" });
-  }
+  const parsed = parseBotMessage(message);
+  if ("error" in parsed) return res.status(400).json({ error: parsed.error });
+  const cleanMessage = parsed.text;
 
   const sessionId = session_id != null ? Number(session_id) : undefined;
   if (session_id != null && (isNaN(sessionId!) || sessionId! <= 0)) {
@@ -202,4 +212,42 @@ export const getBotAppointmentStatus = async (
     poll_after_ms: pollAfterMs,
     updated_at: appointment.updatedAt,
   });
+};
+
+/**
+ * POST /api/chat/bot/guest/message
+ *
+ * Assistente para visitantes (sem login). Não cria sessão: responde
+ * saudações, mostra serviços do catálogo e convida a entrar para o resto.
+ *
+ * Body: { message: string, timezone?: string }
+ * Response: { message, state: "VISITANTE", requires_login, service_options }
+ */
+export const sendGuestBotMessage = async (
+  req: Request,
+  res: Response,
+): Promise<Response> => {
+  const { message, timezone } = req.body as {
+    message?: unknown;
+    timezone?: unknown;
+  };
+
+  const parsed = parseBotMessage(message);
+  if ("error" in parsed) return res.status(400).json({ error: parsed.error });
+
+  try {
+    const result = await processGuestMessage(
+      parsed.text,
+      typeof timezone === "string" ? timezone : undefined,
+    );
+    return res.json({
+      message: result.message,
+      state: result.state,
+      requires_login: result.requiresLogin,
+      service_options: result.serviceOptions,
+    });
+  } catch (error) {
+    logError("Bot: erro ao processar mensagem de visitante", error);
+    return res.status(500).json({ error: "Erro interno ao processar mensagem" });
+  }
 };
