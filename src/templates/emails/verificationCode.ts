@@ -1,3 +1,4 @@
+import { EMAIL_LOGO_CID } from "../../config/mailer";
 import { escapeHtml } from "../../utils/html.util";
 
 /**
@@ -63,10 +64,8 @@ export function verificationCodeEmail(params: {
             <td align="center" style="padding: 40px 0;">
               <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="600" style="background-color: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 4px 6px rgba(0,0,0,0.05);">
                 <tr>
-                  <td bgcolor="#003366" align="center" style="padding: 30px 0;">
-                    <h1 style="color: #ffffff; margin: 0; font-size: 28px; font-weight: bold; letter-spacing: 1px;">
-                      del<span style="color: #FC8200;">Bicos</span>
-                    </h1>
+                  <td bgcolor="#ffffff" align="center" style="padding: 28px 0 24px; border-bottom: 4px solid #FC8200;">
+                    <img src="cid:${EMAIL_LOGO_CID}" alt="DelBicos" width="240" height="73" style="display: block; border: 0; outline: none; text-decoration: none;">
                   </td>
                 </tr>
                 <tr>
