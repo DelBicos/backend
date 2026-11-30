@@ -135,8 +135,10 @@ jobs:
             echo "package.json foi atualizado. Commitando na main..."
             git config --global user.name 'github-actions'
             git config --global user.email 'github-actions@github.com'
+            # [skip ci]: o commit de versão só muda o package.json. Sem isso, ele dispara
+            # um segundo deploy na main e na stag, que briga com o deploy do merge.
             git add package.json
-            git commit -m "chore(release): version ${{ env.new_version }}" --no-verify
+            git commit -m "chore(release): version ${{ env.new_version }} [skip ci]" --no-verify
             git push origin main
           else
             echo "package.json já está na versão correta. Pulando commit."
