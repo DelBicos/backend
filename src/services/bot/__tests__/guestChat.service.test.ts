@@ -3,6 +3,10 @@ jest.mock("../../nlu.service", () => ({
   classifyClosingMessage: jest.fn(),
 }));
 
+jest.mock("../docsKnowledge.service", () => ({
+  answerFromDocs: jest.fn().mockResolvedValue(null),
+}));
+
 const mockSearchHandle = jest.fn();
 jest.mock("../states/ColetandoServicoState", () => ({
   ColetandoServicoState: jest.fn().mockImplementation(() => ({
@@ -22,6 +26,7 @@ jest.mock("../../../models/BotChatSession", () => ({
 }));
 
 import { analyzeMessage, classifyClosingMessage } from "../../nlu.service";
+import { answerFromDocs } from "../docsKnowledge.service";
 import { GUEST_STATE, processGuestMessage } from "../guestChat.service";
 
 const nlu = (intent: string, entities: Record<string, unknown> = {}) =>
@@ -38,6 +43,7 @@ const choice = (title: string) => ({
 beforeEach(() => {
   jest.clearAllMocks();
   (classifyClosingMessage as jest.Mock).mockReturnValue(null);
+  (answerFromDocs as jest.Mock).mockResolvedValue(null);
 });
 
 describe("processGuestMessage", () => {
@@ -159,5 +165,41 @@ describe("processGuestMessage", () => {
     const reply = await processGuestMessage("quero agendar algo raro");
 
     expect(reply.message).toContain("Não consegui identificar um serviço disponível");
+  });
+
+  it("responde dúvida de uso com a página da documentação, sem buscar serviço", async () => {
+    nlu("FALLBACK");
+    (answerFromDocs as jest.Mock).mockResolvedValue("📘 Como cancelar um agendamento");
+
+    const reply = await processGuestMessage("como funciona o cancelamento?");
+
+    expect(reply).toMatchObject({ message: "📘 Como cancelar um agendamento", requiresLogin: false });
+    expect(mockSearchHandle).not.toHaveBeenCalled();
+  });
+
+  it("junta o pedido de login com a página da documentação", async () => {
+    nlu("CANCELAR");
+    (answerFromDocs as jest.Mock).mockResolvedValue("📘 Como cancelar um agendamento");
+
+    const reply = await processGuestMessage("quero cancelar meu agendamento");
+
+    expect(reply.requiresLogin).toBe(true);
+    expect(reply.message).toContain("Para cancelar um agendamento, entre na sua conta.");
+    expect(reply.message).toContain("📘 Como cancelar um agendamento");
+  });
+
+  it("tenta a documentação antes da ajuda genérica quando não acha serviço", async () => {
+    nlu("FALLBACK");
+    mockSearchHandle.mockResolvedValue({
+      reply: "Não consegui identificar um serviço",
+      nextState: "COLETANDO_SERVICO",
+      contextUpdate: {},
+      serviceSearchOutcome: "NOT_FOUND",
+    });
+    (answerFromDocs as jest.Mock).mockResolvedValue("📘 Como usar o assistente virtual");
+
+    const reply = await processGuestMessage("assistente virtual");
+
+    expect(reply.message).toBe("📘 Como usar o assistente virtual");
   });
 });
