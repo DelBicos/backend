@@ -27,6 +27,8 @@ Postgres (Sequelize) guarda usuários, profissionais, serviços, agenda, pagamen
 
 O fluxo é sempre PR para a `stag` e depois uma PR de release da `stag` para a `main`. O workflow `deploy-azure-backend.yml` publica um deploy por vez em cada branch. A API não tem domínio próprio: cada site chama a sua API, e o endereço vem da configuração de cada ambiente, nunca do código. O desenho completo, com a Cloudflare e o failover do site, está no [README do DelBicos/docs](https://github.com/DelBicos/docs#-ambientes-e-infraestrutura).
 
+Os recursos do Azure da API estão descritos como código, em Bicep, na pasta [`infra/`](infra/): o plano e os dois App Services (produção e homologação), o PostgreSQL com os bancos `delbicos` e `delbicos_stag`, o Cosmos DB (MongoDB) e o Speech. Segredos e variáveis de ambiente ficam fora do arquivo. O [`infra/README.md`](infra/README.md) mostra como conferir com o `what-if` antes de aplicar.
+
 ## 🆕 Novidades de 28 a 30/11
 
 - **Assistente para visitantes:** a rota pública `POST /api/chat/bot/guest/message` responde quem não entrou na conta, sem criar sessão. Ela mostra serviços do catálogo e pede login para agendar, consultar, cancelar, reagendar ou abrir chamado. Veja o endpoint abaixo.
@@ -78,6 +80,7 @@ DelBicosBackend
 ├── docker-compose.yml        # Postgres, Mongo, NLP e a API
 ├── docker-compose.test.yml   # Postgres descartável dos testes
 ├── docs                      # Arquitetura e requisitos
+├── infra                     # Bicep da API, dos bancos e do Speech no Azure
 └── .env.example
 ```
 
