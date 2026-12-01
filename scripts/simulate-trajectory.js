@@ -13,8 +13,17 @@
  *   2. Escolhe o agendamento do profissional: o que já está "em deslocamento" ou,
  *      se não houver, o próximo confirmado.
  *   3. Prepara o agendamento: registra o aceite do termo de localização do
- *      usuário de teste, se faltar, e marca "em deslocamento".
- *   4. Envia uma posição a cada 3 segundos durante 1 minuto e avisa a chegada.
+ *      usuário de teste, se faltar, troca o endereço do agendamento pela Fatec
+ *      e marca "em deslocamento".
+ *   4. Envia uma posição a cada 3 segundos durante 1 minuto.
+ *   5. Registra a chegada como o app do profissional: POST /arrived (a API confere
+ *      a distância até o endereço) e só então o aviso pelo socket.
+ *
+ * O endereço do agendamento é um endereço do cliente (a API não troca o endereço
+ * de um agendamento), então ele é editado pelo próprio cliente, com
+ * PUT /api/address/session/:id, e fica na Fatec. Ele não volta no fim: o app
+ * recarrega o agendamento e o mapa mostraria o cliente longe de onde o
+ * profissional chegou. O endereço anterior fica no log.
  *
  * Só para usuários de teste: o token é assinado com a SECRET_KEY da API.
  */
@@ -53,6 +62,13 @@ const ROUTE = [
   [-23.531674, -47.449415], [-23.531616, -47.449471],
 ];
 const DESTINATION = ROUTE[ROUTE.length - 1];
+/** Endereço usado no agendamento durante a simulação: a Fatec Votorantim. */
+const FATEC_ADDRESS = {
+  street: "Avenida Juscelino Kubitschek de Oliveira",
+  number: "279",
+  lat: -23.5312579,
+  lng: -47.4496312,
+};
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const toRad = (deg) => (deg * Math.PI) / 180;
@@ -142,6 +158,19 @@ function pickAppointment(appointments) {
   return confirmed[0] ?? null;
 }
 
+/** Troca o endereço do agendamento (e do cliente) pela Fatec. */
+async function moveAddressToFatec(appointment) {
+  const address = appointment.Address;
+  const clientUserId = appointment.Client?.user_id;
+  if (!address?.id || !clientUserId) fail("O agendamento não trouxe o endereço ou o cliente.");
+  const clientToken = tokenFor({ id: clientUserId });
+  const r = await api(`/api/address/session/${address.id}`, clientToken, { method: "PUT", body: JSON.stringify(FATEC_ADDRESS) });
+  if (r.status !== 200) fail(`Não foi possível trocar o endereço do agendamento pela Fatec (HTTP ${r.status}).`);
+  if (address.street !== FATEC_ADDRESS.street || address.number !== FATEC_ADDRESS.number) {
+    console.log(`Endereço do agendamento trocado pela Fatec. Era: ${address.street}, ${address.number} (${address.lat}, ${address.lng}).`);
+  }
+}
+
 async function main() {
   if (!API_URL || !SECRET_KEY || !EMAIL) fail("Defina API_URL, SECRET_KEY e PROFESSIONAL_EMAIL.");
 
@@ -165,16 +194,22 @@ async function main() {
   console.log(`Agendamento ${appointment.id} com ${client} (status: ${appointment.status}, início: ${appointment.start_time}).`);
 
   const consent = await api("/api/user/location-consent", token);
-  const accepted = consent.body?.accepted ?? consent.body?.location_consent_accepted ?? consent.body?.consent?.accepted;
-  if (accepted !== true) {
+  if (consent.body?.accepted !== true) {
     const r = await api("/api/user/location-consent", token, { method: "POST" });
     if (r.status !== 200) fail(`Não foi possível registrar o termo de localização (HTTP ${r.status}).`);
     console.log("Termo de localização do usuário de teste registrado.");
   }
 
+  await moveAddressToFatec(appointment);
+  await travel(appointment, token);
+  console.log("Chegou à Fatec Votorantim. Simulação concluída.");
+}
+
+/** Marca "em deslocamento", percorre o trajeto e registra a chegada pela API. */
+async function travel(appointment, token) {
   if (appointment.status !== "in_transit") {
     const r = await api(`/api/appointments/${appointment.id}/in-transit`, token, { method: "POST" });
-    if (r.status !== 200) fail(`Não foi possível marcar "em deslocamento" (HTTP ${r.status}): ${JSON.stringify(r.body)}`);
+    if (r.status !== 200) throw new Error(`Não foi possível marcar "em deslocamento" (HTTP ${r.status}): ${JSON.stringify(r.body)}`);
     console.log("Agendamento marcado como em deslocamento.");
   }
 
@@ -191,25 +226,36 @@ async function main() {
   const speed = total / (DURATION_MS / 1000);
   console.log(`Trajeto: ${Math.round(total)} m em ${steps} posições, uma a cada ${STEP_MS / 1000} s.`);
 
+  let point = null;
   for (let i = 1; i <= steps; i += 1) {
     await sleep(STEP_MS);
-    const point = pointAt(i / steps, legs, total);
+    point = pointAt(i / steps, legs, total);
     socket.emit("location:send", {
       appointment_id: appointment.numeric_id,
       latitude: Number(point.latitude.toFixed(6)),
       longitude: Number(point.longitude.toFixed(6)),
       heading: point.heading,
       speed: Number(speed.toFixed(1)),
-      dest_lat: DESTINATION[0],
-      dest_lng: DESTINATION[1],
+      // Destino do aviso de proximidade: o endereço do agendamento, como no app.
+      dest_lat: FATEC_ADDRESS.lat,
+      dest_lng: FATEC_ADDRESS.lng,
     });
     console.log(`  ${String(i).padStart(2)}/${steps}  ${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`);
   }
 
+  // Como o app do profissional: a API confere a distância e marca "chegou"; só então o aviso.
+  const arrived = await api(`/api/appointments/${appointment.id}/arrived`, token, {
+    method: "POST",
+    body: JSON.stringify({ latitude: point.latitude, longitude: point.longitude }),
+  });
+  if (arrived.status !== 200) {
+    socket.disconnect();
+    throw new Error(`A API recusou a chegada (HTTP ${arrived.status}): ${JSON.stringify(arrived.body)}`);
+  }
+  console.log("Chegada confirmada pela API.");
   socket.emit("location:arrived", { appointment_id: appointment.numeric_id });
   await sleep(1000);
   socket.disconnect();
-  console.log("Chegou à Fatec Votorantim. Simulação concluída.");
 }
 
 main().catch((error) => fail(error.message));

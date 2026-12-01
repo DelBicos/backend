@@ -104,7 +104,8 @@ export function registerLocationTracking(io: Server, socket: TrackingSocket): vo
       if (!socket.userId || !payload?.appointment_id) return;
       const participant = await findTrackingParticipant(payload.appointment_id, socket.userId);
       if (!participant || participant.role !== "professional") return;
-      if (participant.status !== "in_transit" && participant.status !== "arrived") return;
+      // Só depois de POST /appointments/:id/arrived, que confere a distância até o endereço.
+      if (participant.status !== "arrived") return;
       emitToAppointment(io, payload.appointment_id, participant.clientUserId, "location:arrived", {
         appointment_id: payload.appointment_id,
         message: "Prestador no local. Rastreamento encerrado.",
