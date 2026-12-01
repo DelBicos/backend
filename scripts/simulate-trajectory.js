@@ -18,11 +18,12 @@
  *   4. Envia uma posição a cada 3 segundos durante 1 minuto.
  *   5. Registra a chegada como o app do profissional: POST /arrived (a API confere
  *      a distância até o endereço) e só então o aviso pelo socket.
- *   6. Devolve o endereço original do cliente, mesmo se algo falhar no caminho.
  *
- * O endereço do agendamento é o endereço do cliente (a API não troca o endereço
+ * O endereço do agendamento é um endereço do cliente (a API não troca o endereço
  * de um agendamento), então ele é editado pelo próprio cliente, com
- * PUT /api/address/session/:id, só durante a simulação.
+ * PUT /api/address/session/:id, e fica na Fatec. Ele não volta no fim: o app
+ * recarrega o agendamento e o mapa mostraria o cliente longe de onde o
+ * profissional chegou. O endereço anterior fica no log.
  *
  * Só para usuários de teste: o token é assinado com a SECRET_KEY da API.
  */
@@ -157,21 +158,17 @@ function pickAppointment(appointments) {
   return confirmed[0] ?? null;
 }
 
-/** Troca o endereço do agendamento pela Fatec e devolve uma função que desfaz. */
+/** Troca o endereço do agendamento (e do cliente) pela Fatec. */
 async function moveAddressToFatec(appointment) {
   const address = appointment.Address;
   const clientUserId = appointment.Client?.user_id;
   if (!address?.id || !clientUserId) fail("O agendamento não trouxe o endereço ou o cliente.");
   const clientToken = tokenFor({ id: clientUserId });
-  const original = { street: address.street, number: address.number, lat: address.lat, lng: address.lng };
   const r = await api(`/api/address/session/${address.id}`, clientToken, { method: "PUT", body: JSON.stringify(FATEC_ADDRESS) });
   if (r.status !== 200) fail(`Não foi possível trocar o endereço do agendamento pela Fatec (HTTP ${r.status}).`);
-  console.log(`Endereço do agendamento trocado pela Fatec (era ${original.street}, ${original.number}).`);
-  return async () => {
-    const back = await api(`/api/address/session/${address.id}`, clientToken, { method: "PUT", body: JSON.stringify(original) });
-    if (back.status === 200) console.log("Endereço original do cliente devolvido.");
-    else console.error(`::warning::Não foi possível devolver o endereço original (HTTP ${back.status}): ${original.street}, ${original.number}.`);
-  };
+  if (address.street !== FATEC_ADDRESS.street || address.number !== FATEC_ADDRESS.number) {
+    console.log(`Endereço do agendamento trocado pela Fatec. Era: ${address.street}, ${address.number} (${address.lat}, ${address.lng}).`);
+  }
 }
 
 async function main() {
@@ -203,12 +200,8 @@ async function main() {
     console.log("Termo de localização do usuário de teste registrado.");
   }
 
-  const restoreAddress = await moveAddressToFatec(appointment);
-  try {
-    await travel(appointment, token);
-  } finally {
-    await restoreAddress();
-  }
+  await moveAddressToFatec(appointment);
+  await travel(appointment, token);
   console.log("Chegou à Fatec Votorantim. Simulação concluída.");
 }
 
