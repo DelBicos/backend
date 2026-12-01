@@ -1,15 +1,18 @@
 import { BotChatSessionModel, BotServiceChoice } from "../../models/BotChatSession";
 import { analyzeMessage, classifyClosingMessage, NluIntent } from "../nlu.service";
 import { ColetandoServicoState } from "./states/ColetandoServicoState";
+import { answerFromDocs } from "./docsKnowledge.service";
+import { isHowToQuestion } from "./docsSearch.rules";
 import { serviceChoiceSummary } from "./states/servicoSearch/serviceChoices.rules";
 
 /**
  * Assistente para quem ainda não entrou na conta.
  *
  * Não cria sessão nem grava nada: cada mensagem é respondida sozinha. O
- * visitante pode conhecer o assistente e procurar serviços no catálogo; tudo
- * que depende de uma conta (agendar, consultar, cancelar, reagendar, abrir
- * chamado) termina com o convite para entrar.
+ * visitante pode conhecer o assistente, tirar dúvidas de uso (respondidas com
+ * a página da documentação) e procurar serviços no catálogo; tudo que depende
+ * de uma conta (agendar, consultar, cancelar, reagendar, abrir chamado)
+ * termina com o convite para entrar.
  */
 
 /** Estado fixo das respostas a visitantes: não há máquina de conversa. */
@@ -96,10 +99,20 @@ export async function processGuestMessage(
 
   const nlu = await analyzeMessage(message, timeZone ? { timeZone } : undefined);
 
-  const accountReply = ACCOUNT_REPLIES[nlu.intent];
-  if (accountReply) return guestReply(accountReply, { requiresLogin: true });
-
   if (nlu.intent === "SAUDACAO") return guestReply(GREETING);
+
+  // Dúvida de uso ("como cancelo?") ou pedido que exige conta: a página da
+  // documentação explica o caminho, mesmo antes de entrar.
+  const accountReply = ACCOUNT_REPLIES[nlu.intent];
+  const isQuestion = isHowToQuestion(message);
+  const docsReply = accountReply || isQuestion ? await answerFromDocs(message) : null;
+
+  if (accountReply) {
+    return guestReply(docsReply ? `${accountReply}\n\n${docsReply}` : accountReply, {
+      requiresLogin: true,
+    });
+  }
+  if (isQuestion && docsReply) return guestReply(docsReply);
 
   // AGENDAR ou FALLBACK: procura no catálogo com a mesma busca do agendamento.
   // A sessão é montada só em memória para o handler ler o contexto vazio;
@@ -141,5 +154,7 @@ export async function processGuestMessage(
     return guestReply(result.reply);
   }
 
-  return guestReply(nlu.intent === "AGENDAR" ? result.reply : HELP);
+  if (nlu.intent === "AGENDAR") return guestReply(result.reply);
+  const fallbackDocs = docsReply ?? (await answerFromDocs(message));
+  return guestReply(fallbackDocs ?? HELP);
 }
