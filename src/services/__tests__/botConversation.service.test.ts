@@ -18,6 +18,9 @@ jest.mock("../bot/BotMessageRouter", () => ({
 jest.mock("../../utils/logger", () => ({
   logError: jest.fn(),
 }));
+jest.mock("../bot/docsKnowledge.service", () => ({
+  answerFromDocs: jest.fn().mockResolvedValue(null),
+}));
 
 import { BotMessageRouter } from "../bot/BotMessageRouter";
 import { BotSessionManager } from "../bot/BotSessionManager";
@@ -27,6 +30,7 @@ import {
   processMessage,
 } from "../botConversation.service";
 import { analyzeMessage, isRestartCommand } from "../nlu.service";
+import { answerFromDocs } from "../bot/docsKnowledge.service";
 import { logError } from "../../utils/logger";
 
 describe("processMessage - saudação global", () => {
@@ -709,5 +713,82 @@ describe("histórico da conversa", () => {
 
     await expect(getActiveSessionHistory(1)).resolves.toBeNull();
     expect(BotSessionManager.getHistory).toHaveBeenCalledWith(1);
+  });
+});
+
+describe("processMessage - dúvidas de uso respondidas pela documentação", () => {
+  const session = () => ({
+    id: 90,
+    state: "INICIO",
+    status: "active",
+    channel: "web",
+    context: {},
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (answerFromDocs as jest.Mock).mockResolvedValue(null);
+  });
+
+  it("responde com a página da documentação e continua no início", async () => {
+    const current = session();
+    (BotSessionManager.getOrCreateSession as jest.Mock).mockResolvedValue(current);
+    (analyzeMessage as jest.Mock).mockResolvedValue({ intent: "FALLBACK", entities: {}, confidence: 0.2 });
+    (answerFromDocs as jest.Mock).mockResolvedValue("📘 Como ver seu histórico");
+
+    const result = await processMessage(1, "auth-1", "onde vejo meu recibo?", 90);
+
+    expect(answerFromDocs).toHaveBeenCalledWith("onde vejo meu recibo?");
+    expect(result).toMatchObject({ state: "INICIO", message: "📘 Como ver seu histórico" });
+    expect(BotSessionManager.createMessage).toHaveBeenCalledWith(90, "bot", "📘 Como ver seu histórico");
+    expect(BotMessageRouter.route).not.toHaveBeenCalled();
+  });
+
+  it("segue o fluxo normal quando a documentação não tem a resposta", async () => {
+    (BotSessionManager.getOrCreateSession as jest.Mock).mockResolvedValue(session());
+    (analyzeMessage as jest.Mock).mockResolvedValue({ intent: "FALLBACK", entities: {}, confidence: 0.2 });
+    (BotMessageRouter.route as jest.Mock).mockResolvedValue({
+      reply: "Não entendi.",
+      nextState: "INICIO",
+      contextUpdate: {},
+    });
+
+    const result = await processMessage(1, "auth-1", "como funciona a lua?", 90);
+
+    expect(answerFromDocs).toHaveBeenCalled();
+    expect(BotMessageRouter.route).toHaveBeenCalled();
+    expect(result.message).toContain("Não entendi.");
+  });
+
+  it("não consulta a documentação para pedidos com intenção", async () => {
+    (BotSessionManager.getOrCreateSession as jest.Mock).mockResolvedValue(session());
+    (analyzeMessage as jest.Mock).mockResolvedValue({ intent: "CANCELAR", entities: {}, confidence: 0.9 });
+    (BotMessageRouter.route as jest.Mock).mockResolvedValue({
+      reply: "Qual agendamento?",
+      nextState: "AGUARDANDO_ID_AGENDAMENTO",
+      contextUpdate: {},
+    });
+
+    await processMessage(1, "auth-1", "como cancelo meu agendamento?", 90);
+
+    expect(answerFromDocs).not.toHaveBeenCalled();
+  });
+
+  it("não consulta a documentação no meio de um fluxo", async () => {
+    (BotSessionManager.getOrCreateSession as jest.Mock).mockResolvedValue({
+      ...session(),
+      state: "COLETANDO_DATA",
+      context: { pendingAction: "CREATE", serviceName: "Faxina" },
+    });
+    (analyzeMessage as jest.Mock).mockResolvedValue({ intent: "FALLBACK", entities: {}, confidence: 0.2 });
+    (BotMessageRouter.route as jest.Mock).mockResolvedValue({
+      reply: "Qual dia?",
+      nextState: "COLETANDO_DATA",
+      contextUpdate: {},
+    });
+
+    await processMessage(1, "auth-1", "qual dia vocês atendem?", 90);
+
+    expect(answerFromDocs).not.toHaveBeenCalled();
   });
 });

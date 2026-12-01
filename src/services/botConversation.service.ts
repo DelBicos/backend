@@ -1,4 +1,6 @@
 import { BotSessionContext, BotSessionState } from "../models/BotChatSession";
+import { answerFromDocs } from "./bot/docsKnowledge.service";
+import { isHowToQuestion } from "./bot/docsSearch.rules";
 import { analyzeMessage, isRestartCommand } from "./nlu.service";
 import { BotSessionManager } from "./bot/BotSessionManager";
 import { BotMessageRouter } from "./bot/BotMessageRouter";
@@ -224,6 +226,28 @@ export async function processMessage(
       state: session.state,
       context: ctx,
     };
+  }
+
+  // Dúvida de uso que o assistente não sabe resolver conversando ("onde vejo
+  // meu recibo?"): responde com a página da documentação, sem sair do início.
+  // Pedidos com intenção (agendar, cancelar...) seguem para os fluxos acima.
+  if (
+    nlu.intent === "FALLBACK" &&
+    session.state === BotState.INICIO &&
+    !ctx.pendingPrompt &&
+    isHowToQuestion(trimmedMessage)
+  ) {
+    const docsReply = await answerFromDocs(trimmedMessage);
+    if (docsReply) {
+      await BotSessionManager.saveSession(session, BotState.INICIO, ctx);
+      await BotSessionManager.createMessage(session.id, "bot", docsReply);
+      return {
+        sessionId: session.id,
+        message: docsReply,
+        state: BotState.INICIO,
+        context: ctx,
+      };
+    }
   }
 
   // 3. Verifica redirecionamento explícito
