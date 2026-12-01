@@ -244,6 +244,8 @@ describe("locationTracking location:arrived", () => {
       "agendamento fora do deslocamento",
       { ...professionalInTransit, status: "completed" },
     ],
+    // A chegada passa pela API, que confere a distância até o endereço.
+    ["chegada ainda não confirmada pela API", professionalInTransit],
   ])("não avisa a chegada (%s)", async (_label, participant) => {
     mockedFindParticipant.mockResolvedValue(participant);
     const { handlers, emit } = setup(3);
@@ -252,7 +254,7 @@ describe("locationTracking location:arrived", () => {
   });
 
   it("avisa o cliente que o prestador chegou", async () => {
-    mockedFindParticipant.mockResolvedValue(professionalInTransit);
+    mockedFindParticipant.mockResolvedValue({ ...professionalInTransit, status: "arrived" });
     const { handlers, emit, to } = setup(3);
     await handlers["location:arrived"]({ appointment_id: 8 });
     expect(to).toHaveBeenCalledWith("appointment:8");
