@@ -63,6 +63,12 @@ const DESTINATION = ROUTE[ROUTE.length - 1];
 const FATEC_ADDRESS = {
   street: "Avenida Juscelino Kubitschek de Oliveira",
   number: "279",
+  // Campos obrigatórios para criar um endereço (POST /api/address/session); CEP do ViaCEP.
+  neighborhood: "Centro",
+  city: "Votorantim",
+  state: "SP",
+  country_iso: "BR",
+  postal_code: "18110008",
   lat: -23.5312579,
   lng: -47.4496312,
 };
@@ -200,7 +206,9 @@ async function main() {
   const service = await firstActiveService(token);
 
   const address = await api("/api/address/session", clientToken, { method: "POST", body: JSON.stringify(FATEC_ADDRESS) });
-  if (address.status !== 201 && address.status !== 200) fail(`Não foi possível criar o endereço na Fatec (HTTP ${address.status}).`);
+  if (address.status !== 201 && address.status !== 200) {
+    fail(`Não foi possível criar o endereço na Fatec (HTTP ${address.status}): ${JSON.stringify(address.body)}`);
+  }
   console.log(`Endereço novo do cliente na Fatec (id ${address.body.id}).`);
 
   const created = await createAppointment(clientToken, professionalId, service.id, address.body.id);
