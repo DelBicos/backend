@@ -1,3 +1,10 @@
+// A trava de antecedencia esta desligada hoje (constants/booking); estes testes
+// cobrem a regra como ela fica ao reativar a trava.
+jest.mock("../../../../constants/booking", () => ({
+  ADVANCE_LOCK_ENABLED: true,
+  ADVANCE_LOCK_HOURS: 12,
+  MIN_ADVANCE_HOURS: 12,
+}));
 jest.mock("../../../../models/Professional", () => ({ ProfessionalModel: {} }));
 jest.mock("../../../../models/Service", () => ({
   ServiceModel: { findAll: jest.fn() },

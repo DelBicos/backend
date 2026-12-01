@@ -1,3 +1,10 @@
+// A trava de antecedencia esta desligada hoje (constants/booking); estes testes
+// cobrem a regra como ela fica ao reativar a trava.
+jest.mock("../../../constants/booking", () => ({
+  ADVANCE_LOCK_ENABLED: true,
+  ADVANCE_LOCK_HOURS: 12,
+  MIN_ADVANCE_HOURS: 12,
+}));
 import { HttpError } from "../../../errors/HttpError";
 import {
   assertMinimumAdvance,
@@ -37,6 +44,26 @@ describe("assertMinimumAdvance", () => {
 
   it("rejeita data invalida", () => {
     expectHttpError(() => assertMinimumAdvance(new Date("invalida"), now), 400);
+  });
+
+  describe("com a trava desligada", () => {
+    const booking = jest.requireMock<Record<string, unknown>>("../../../constants/booking");
+    beforeEach(() => {
+      booking.ADVANCE_LOCK_ENABLED = false;
+      booking.MIN_ADVANCE_HOURS = 0;
+    });
+    afterEach(() => {
+      booking.ADVANCE_LOCK_ENABLED = true;
+      booking.MIN_ADVANCE_HOURS = 12;
+    });
+
+    it("aceita qualquer horario futuro, mesmo daqui a minutos", () => {
+      expect(() => assertMinimumAdvance(new Date("2026-09-24T15:05:00"), now)).not.toThrow();
+    });
+
+    it("continua recusando horario que ja passou", () => {
+      expectHttpError(() => assertMinimumAdvance(new Date("2026-09-24T14:59:00"), now), 400);
+    });
   });
 });
 

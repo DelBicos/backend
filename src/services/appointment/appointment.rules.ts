@@ -3,7 +3,7 @@
  * faceis de testar isoladamente.
  */
 import { HttpError } from "../../errors/HttpError";
-import { MIN_ADVANCE_HOURS } from "../../constants/booking";
+import { ADVANCE_LOCK_ENABLED, MIN_ADVANCE_HOURS } from "../../constants/booking";
 import { distanceKm, toCoordinate } from "../../utils/geo.util";
 import type { AppointmentStatusValue } from "../../models/Appointment";
 
@@ -11,7 +11,10 @@ export const MAX_REVIEW_LENGTH = 500;
 
 export type AppointmentStatus = AppointmentStatusValue;
 
-/** Agendamentos exigem no minimo 12 horas de antecedencia. */
+/**
+ * Agendamentos exigem a antecedencia minima de `MIN_ADVANCE_HOURS`. Com a trava
+ * desligada (ver `constants/booking`), so recusa horarios que ja passaram.
+ */
 export function assertMinimumAdvance(start: Date, now: Date = new Date()): void {
   if (Number.isNaN(start.getTime())) {
     throw HttpError.badRequest("Data/hora de início inválida");
@@ -19,7 +22,9 @@ export function assertMinimumAdvance(start: Date, now: Date = new Date()): void 
   const earliest = now.getTime() + MIN_ADVANCE_HOURS * 3_600_000;
   if (start.getTime() < earliest) {
     throw HttpError.badRequest(
-      `Os agendamentos precisam ser feitos com no mínimo ${MIN_ADVANCE_HOURS} horas de antecedência.`,
+      ADVANCE_LOCK_ENABLED
+        ? `Os agendamentos precisam ser feitos com no mínimo ${MIN_ADVANCE_HOURS} horas de antecedência.`
+        : "Esse horário já passou. Escolha um horário futuro.",
     );
   }
 }
