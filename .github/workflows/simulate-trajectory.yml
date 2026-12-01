@@ -1,7 +1,7 @@
 name: Iniciar trajeto de teste
 
 # Simula um profissional de teste indo do Panorâmico Shopping até a Fatec
-# Votorantim: 20 posições, uma a cada N segundos (input delay). Abra o app com o
+# Votorantim: espera o delay escolhido e envia uma posição a cada 3 segundos durante 1 minuto. Abra o app com o
 # cliente que tem agendamento confirmado com esse profissional e acompanhe o
 # mapa na tela do agendamento.
 #
@@ -58,7 +58,7 @@ on:
           - prod
           - stag
       delay:
-        description: Intervalo entre as posições, em segundos (20 posições no trajeto)
+        description: Espera antes de sair, em segundos (tempo para abrir o mapa)
         type: choice
         required: true
         default: "5"
@@ -82,7 +82,7 @@ jobs:
   trajeto:
     name: Trajeto de ${{ inputs.profissional }} (${{ inputs.ambiente }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 

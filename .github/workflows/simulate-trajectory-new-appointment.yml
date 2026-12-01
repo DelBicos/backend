@@ -3,8 +3,9 @@ name: Iniciar trajeto com novo agendamento
 # Cópia de simulate-trajectory.yml que não depende de agendamento existente:
 # cria um agendamento novo entre o profissional e o cliente escolhidos, com um
 # endereço novo do cliente na Fatec Votorantim, e leva o profissional do
-# Panorâmico Shopping até lá (20 posições, uma a cada N segundos (input delay)). Abra o app
-# como o cliente, em Agendamentos, e acompanhe o mapa.
+# Panorâmico Shopping até lá: espera o delay escolhido e envia uma posição a
+# cada 3 segundos durante 1 minuto. Abra o app como o cliente, em
+# Agendamentos, e acompanhe o mapa.
 #
 # Como usar: Actions > "Iniciar trajeto com novo agendamento" > Run workflow,
 # escolha o profissional, o cliente e o ambiente e clique em "Run workflow".
@@ -94,7 +95,7 @@ on:
           - prod
           - stag
       delay:
-        description: Intervalo entre as posições, em segundos (20 posições no trajeto)
+        description: Espera antes de sair, em segundos (tempo para abrir o mapa)
         type: choice
         required: true
         default: "5"
@@ -118,7 +119,7 @@ jobs:
   trajeto:
     name: Trajeto de ${{ inputs.profissional }} até ${{ inputs.cliente }} (${{ inputs.ambiente }})
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
