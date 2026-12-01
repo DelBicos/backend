@@ -15,7 +15,7 @@ import { getAvailableSlots } from "../../availability.service";
 import { withProfessionalScheduleLock } from "../../appointmentSchedule.service";
 import { ensureChatRoomForAppointment } from "../../../utils/chatRoom";
 import { cancelAppointment, requestReschedule } from "../../appointment/lifecycle.rules";
-import { MIN_ADVANCE_HOURS } from "../../../constants/booking";
+import { ADVANCE_LOCK_ENABLED, MIN_ADVANCE_HOURS } from "../../../constants/booking";
 import logger from "../../../utils/logger";
 
 export function resolveBotAppointmentStart(
@@ -25,7 +25,9 @@ export function resolveBotAppointmentStart(
 ): Date {
   if (!isValidBookingDate(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
     throw new Error(
-      `Data ou horário inválido. Escolha um horário com pelo menos ${MIN_ADVANCE_HOURS} horas de antecedência.`,
+      ADVANCE_LOCK_ENABLED
+        ? `Data ou horário inválido. Escolha um horário com pelo menos ${MIN_ADVANCE_HOURS} horas de antecedência.`
+        : "Data ou horário inválido. Escolha um horário que ainda não passou.",
     );
   }
   const start = parseLocalAppointmentStart(date, time);
