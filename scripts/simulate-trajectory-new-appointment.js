@@ -16,7 +16,7 @@
  *   3. Cria o agendamento como o cliente, no primeiro horário livre do
  *      profissional a partir da próxima hora cheia, com o primeiro serviço ativo.
  *   4. O profissional aceita o agendamento e registra o termo de localização.
- *   5. Marca "em deslocamento", envia uma posição a cada 3 s durante 1 min e
+ *   5. Marca "em deslocamento", envia uma posição a cada DELAY_SECONDS segundos (20 posições) e
  *      registra a chegada por POST /arrived, como o app do profissional.
  *
  * Só para usuários de teste: os tokens são assinados com a SECRET_KEY da API.
@@ -32,10 +32,11 @@ const CLIENT_EMAIL = (process.env.CLIENT_EMAIL || "").trim().toLowerCase();
 /** Quantos horários (de hora em hora) tentar até o profissional aceitar o agendamento. */
 const MAX_SLOT_ATTEMPTS = 72;
 
-/** Atraso antes da primeira posição e intervalo entre posições. */
-const STEP_MS = 3000;
-/** Duração do trajeto. */
-const DURATION_MS = 60 * 1000;
+/** Intervalo entre as posições, em segundos (input "delay" do workflow). */
+const STEP_MS = Number(process.env.DELAY_SECONDS || 3) * 1000;
+/** Posições enviadas no trajeto; a duração é POSITIONS × intervalo. */
+const POSITIONS = 20;
+const DURATION_MS = POSITIONS * STEP_MS;
 /** Maior id procurado ao achar o usuário pelo e-mail. */
 const MAX_USER_ID = Number(process.env.MAX_USER_ID || 1000);
 
@@ -187,6 +188,7 @@ async function main() {
   if (!API_URL || !SECRET_KEY || !EMAIL || !CLIENT_EMAIL) fail("Defina API_URL, SECRET_KEY, PROFESSIONAL_EMAIL e CLIENT_EMAIL.");
   if (EMAIL === CLIENT_EMAIL) fail("Escolha um cliente diferente do profissional.");
 
+  if (!Number.isFinite(STEP_MS) || STEP_MS < 1000) fail("DELAY_SECONDS deve ser um número de segundos (1 ou mais).");
   console.log(`Ambiente: ${API_URL}`);
   // Token com chave errada volta 401; com a chave certa, 200 ou 404 (id sem usuário).
   const probe = await api("/api/user/me", tokenFor({ id: 1 }));
@@ -250,9 +252,9 @@ async function travel(appointment, token) {
 
   const legs = ROUTE.slice(1).map((to, i) => ({ from: ROUTE[i], to, length: distance(ROUTE[i], to) }));
   const total = legs.reduce((sum, leg) => sum + leg.length, 0);
-  const steps = Math.round(DURATION_MS / STEP_MS);
+  const steps = POSITIONS;
   const speed = total / (DURATION_MS / 1000);
-  console.log(`Trajeto: ${Math.round(total)} m em ${steps} posições, uma a cada ${STEP_MS / 1000} s.`);
+  console.log(`Trajeto: ${Math.round(total)} m em ${steps} posições, uma a cada ${STEP_MS / 1000} s (${Math.round(DURATION_MS / 1000)} s no total).`);
 
   let point = null;
   for (let i = 1; i <= steps; i += 1) {

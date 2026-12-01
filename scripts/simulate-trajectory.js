@@ -15,7 +15,7 @@
  *   3. Prepara o agendamento: registra o aceite do termo de localização do
  *      usuário de teste, se faltar, troca o endereço do agendamento pela Fatec
  *      e marca "em deslocamento".
- *   4. Envia uma posição a cada 3 segundos durante 1 minuto.
+ *   4. Envia uma posição a cada DELAY_SECONDS segundos (20 posições).
  *   5. Registra a chegada como o app do profissional: POST /arrived (a API confere
  *      a distância até o endereço) e só então o aviso pelo socket.
  *
@@ -35,10 +35,11 @@ const API_URL = (process.env.API_URL || "").replace(/\/+$/, "");
 const SECRET_KEY = process.env.SECRET_KEY || "";
 const EMAIL = (process.env.PROFESSIONAL_EMAIL || "").trim().toLowerCase();
 
-/** Atraso antes da primeira posição e intervalo entre posições. */
-const STEP_MS = 3000;
-/** Duração do trajeto. */
-const DURATION_MS = 60 * 1000;
+/** Intervalo entre as posições, em segundos (input "delay" do workflow). */
+const STEP_MS = Number(process.env.DELAY_SECONDS || 3) * 1000;
+/** Posições enviadas no trajeto; a duração é POSITIONS × intervalo. */
+const POSITIONS = 20;
+const DURATION_MS = POSITIONS * STEP_MS;
 /** Maior id procurado ao achar o usuário pelo e-mail. */
 const MAX_USER_ID = Number(process.env.MAX_USER_ID || 1000);
 
@@ -174,6 +175,7 @@ async function moveAddressToFatec(appointment) {
 async function main() {
   if (!API_URL || !SECRET_KEY || !EMAIL) fail("Defina API_URL, SECRET_KEY e PROFESSIONAL_EMAIL.");
 
+  if (!Number.isFinite(STEP_MS) || STEP_MS < 1000) fail("DELAY_SECONDS deve ser um número de segundos (1 ou mais).");
   console.log(`Ambiente: ${API_URL}`);
   // Token com chave errada volta 401; com a chave certa, 200 ou 404 (id sem usuário).
   const probe = await api("/api/user/me", tokenFor({ id: 1 }));
@@ -222,9 +224,9 @@ async function travel(appointment, token) {
 
   const legs = ROUTE.slice(1).map((to, i) => ({ from: ROUTE[i], to, length: distance(ROUTE[i], to) }));
   const total = legs.reduce((sum, leg) => sum + leg.length, 0);
-  const steps = Math.round(DURATION_MS / STEP_MS);
+  const steps = POSITIONS;
   const speed = total / (DURATION_MS / 1000);
-  console.log(`Trajeto: ${Math.round(total)} m em ${steps} posições, uma a cada ${STEP_MS / 1000} s.`);
+  console.log(`Trajeto: ${Math.round(total)} m em ${steps} posições, uma a cada ${STEP_MS / 1000} s (${Math.round(DURATION_MS / 1000)} s no total).`);
 
   let point = null;
   for (let i = 1; i <= steps; i += 1) {

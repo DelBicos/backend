@@ -3,7 +3,7 @@ name: Iniciar trajeto com novo agendamento
 # Cópia de simulate-trajectory.yml que não depende de agendamento existente:
 # cria um agendamento novo entre o profissional e o cliente escolhidos, com um
 # endereço novo do cliente na Fatec Votorantim, e leva o profissional do
-# Panorâmico Shopping até lá (uma posição a cada 3 s durante 1 min). Abra o app
+# Panorâmico Shopping até lá (20 posições, uma a cada N segundos (input delay)). Abra o app
 # como o cliente, em Agendamentos, e acompanhe o mapa.
 #
 # Como usar: Actions > "Iniciar trajeto com novo agendamento" > Run workflow,
@@ -93,6 +93,18 @@ on:
         options:
           - prod
           - stag
+      delay:
+        description: Intervalo entre as posições, em segundos (20 posições no trajeto)
+        type: choice
+        required: true
+        default: "5"
+        options:
+          - "5"
+          - "10"
+          - "15"
+          - "20"
+          - "25"
+          - "30"
 
 # Um trajeto por profissional e ambiente de cada vez.
 concurrency:
@@ -106,7 +118,7 @@ jobs:
   trajeto:
     name: Trajeto de ${{ inputs.profissional }} até ${{ inputs.cliente }} (${{ inputs.ambiente }})
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -124,6 +136,7 @@ jobs:
           API_URL: ${{ inputs.ambiente == 'prod' && 'https://delbicos-api-fer-aka2ararfrbmdyh8.chilecentral-01.azurewebsites.net' || 'https://delbicos-api-fer-stag.azurewebsites.net' }}
           SECRET_KEY: ${{ inputs.ambiente == 'prod' && secrets.TRAJECTORY_SECRET_KEY_PROD || secrets.TRAJECTORY_SECRET_KEY_STAG }}
           PROFESSIONAL_EMAIL: ${{ inputs.profissional }}
+          DELAY_SECONDS: ${{ inputs.delay }}
           CLIENT_EMAIL: ${{ inputs.cliente }}
           NODE_PATH: ${{ runner.temp }}/trajeto/node_modules
         run: node scripts/simulate-trajectory-new-appointment.js
