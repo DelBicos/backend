@@ -1,9 +1,9 @@
 name: Iniciar trajeto de teste
 
 # Simula um profissional de teste indo do Panorâmico Shopping até a Fatec
-# Votorantim: espera o delay escolhido e envia uma posição a cada 3 segundos durante 1 minuto. Abra o app com o
-# cliente que tem agendamento confirmado com esse profissional e acompanhe o
-# mapa na tela do agendamento.
+# Votorantim: espera o delay escolhido e envia uma posição a cada 3 segundos
+# durante 1 minuto. Abra o app com o cliente que tem agendamento confirmado com
+# esse profissional e acompanhe o mapa na tela do agendamento.
 #
 # Como usar: Actions > "Iniciar trajeto de teste" > Run workflow, escolha o
 # profissional e o ambiente e clique em "Run workflow".
