@@ -1,0 +1,92 @@
+name: Iniciar trajeto de teste
+
+# Simula um profissional de teste indo do Panorâmico Shopping até a Fatec
+# Votorantim: uma posição a cada 3 segundos durante 1 minuto. Abra o app com o
+# cliente que tem agendamento confirmado com esse profissional e acompanhe o
+# mapa na tela do agendamento.
+#
+# Como usar: Actions > "Iniciar trajeto de teste" > Run workflow, escolha o
+# profissional e o ambiente e clique em "Run workflow".
+#
+# Segredos (valor = SECRET_KEY do App Service de cada ambiente):
+#   - TRAJECTORY_SECRET_KEY_PROD: delbicos-api-fer
+#   - TRAJECTORY_SECRET_KEY_STAG: delbicos-api-fer-stag
+# Os profissionais da lista são os criados pelos seeders 002, 005, 009 e do catálogo.
+
+on:
+  workflow_dispatch:
+    inputs:
+      profissional:
+        description: Profissional de teste (seeders)
+        type: choice
+        required: true
+        default: fernando@delbicos.com.br
+        options:
+          - fernando@delbicos.com.br
+          - isabel@delbicos.com.br
+          - douglas@delbicos.com.br
+          - gustavo@delbicos.com.br
+          - eduardo@delbicos.com.br
+          - iago@delbicos.com.br
+          - lucas@delbicos.com.br
+          - carlos.silva@delbicos.com
+          - maria.costa@delbicos.com
+          - joao.oliveira@delbicos.com
+          - ana.rodrigues@delbicos.com
+          - ricardo.souza@delbicos.com
+          - patricia.lima@delbicos.com
+          - fernando.dias@delbicos.com
+          - juliana.martins@delbicos.com
+          - catalogo.saude.helena@demo.delbicos.local
+          - catalogo.saude.rafael@demo.delbicos.local
+          - catalogo.beleza.camila@demo.delbicos.local
+          - catalogo.beleza.bruno@demo.delbicos.local
+          - catalogo.reformas.marcos@demo.delbicos.local
+          - catalogo.reformas.diego@demo.delbicos.local
+          - catalogo.gerais.larissa@demo.delbicos.local
+          - catalogo.gerais.andre@demo.delbicos.local
+          - catalogo.domesticos.sonia@demo.delbicos.local
+          - catalogo.domesticos.paulo@demo.delbicos.local
+          - catalogo.pet.isabela@demo.delbicos.local
+          - catalogo.pet.gustavo@demo.delbicos.local
+      ambiente:
+        description: Ambiente
+        type: choice
+        required: true
+        default: prod
+        options:
+          - prod
+          - stag
+
+# Um trajeto por profissional e ambiente de cada vez.
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.ambiente }}-${{ inputs.profissional }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  trajeto:
+    name: Trajeto de ${{ inputs.profissional }} (${{ inputs.ambiente }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Só as duas bibliotecas do script, numa pasta à parte: não instala o
+      # backend inteiro nem mexe no package.json.
+      - name: Instalar dependências do script
+        run: npm install --prefix "$RUNNER_TEMP/trajeto" --no-save --no-package-lock --ignore-scripts jsonwebtoken@9 socket.io-client@4
+
+      - name: Simular o trajeto
+        env:
+          API_URL: ${{ inputs.ambiente == 'prod' && 'https://delbicos-api-fer-aka2ararfrbmdyh8.chilecentral-01.azurewebsites.net' || 'https://delbicos-api-fer-stag.azurewebsites.net' }}
+          SECRET_KEY: ${{ inputs.ambiente == 'prod' && secrets.TRAJECTORY_SECRET_KEY_PROD || secrets.TRAJECTORY_SECRET_KEY_STAG }}
+          PROFESSIONAL_EMAIL: ${{ inputs.profissional }}
+          NODE_PATH: ${{ runner.temp }}/trajeto/node_modules
+        run: node scripts/simulate-trajectory.js
