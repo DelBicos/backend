@@ -8,7 +8,7 @@
 
 <p align="center">
 
-[Sobre](#-delbicos-backend) | [Tecnologias](#️-tecnologies) | [Time](#-team) | [Estrutura](#-estrutura) | [Endpoints](#endpoints-usage) | [App](https://github.com/DelBicos/frontend) | [Docs](https://github.com/DelBicos/docs)
+[Sobre](#-delbicos-backend) | [Ambientes](#-ambientes) | [Novidades](#-novidades-de-28-a-3011) | [Tecnologias](#️-tecnologies) | [Time](#-team) | [Estrutura](#-estrutura) | [Endpoints](#endpoints-usage) | [App](https://github.com/DelBicos/frontend) | [Docs](https://github.com/DelBicos/docs)
 
 </p>
 
@@ -17,6 +17,23 @@
 API do DelBicos em TypeScript e Express. O app ([DelBicos/frontend](https://github.com/DelBicos/frontend)) não é fronteira de segurança: a regra de negócio fica aqui.
 
 Postgres (Sequelize) guarda usuários, profissionais, serviços, agenda, pagamentos e o restante do negócio. MongoDB guarda só o chat e o log de login. Stripe cobra. Azure Blob Storage guarda imagem pública e documento privado. Um serviço Python (`nlp-service`) classifica a intenção do chatbot (TF-IDF + SVM) e faz a busca semântica. Não é um modelo generativo.
+
+## 🌐 Ambientes
+
+| Ambiente | Branch | Onde roda a API |
+| --- | --- | --- |
+| Produção | `main` | Azure App Service, com a Render como reserva do site da Vercel |
+| Homologação | `stag` | Azure App Service próprio, com banco Postgres separado |
+
+O fluxo é sempre PR para a `stag` e depois uma PR de release da `stag` para a `main`. O workflow `deploy-azure-backend.yml` publica um deploy por vez em cada branch. A API não tem domínio próprio: cada site chama a sua API, e o endereço vem da configuração de cada ambiente, nunca do código. O desenho completo, com a Cloudflare e o failover do site, está no [README do DelBicos/docs](https://github.com/DelBicos/docs#-ambientes-e-infraestrutura).
+
+## 🆕 Novidades de 28 a 30/11
+
+- **Assistente para visitantes:** a rota pública `POST /api/chat/bot/guest/message` responde quem não entrou na conta, sem criar sessão. Ela mostra serviços do catálogo e pede login para agendar, consultar, cancelar, reagendar ou abrir chamado. Veja o endpoint abaixo.
+- **Chatbot lê a documentação:** dúvidas de uso ("onde vejo meu recibo?") são respondidas com a página certa de [docs.delbicos.com.br](https://docs.delbicos.com.br), lida do índice `/chatbot/index.json` (variável `DOCS_INDEX_URL`, 10 minutos em memória). Vale para visitantes e, sem atrapalhar os fluxos do assistente, para quem está logado.
+- **Logo no e-mail:** o e-mail com o código de verificação mostra a logo horizontal do DelBicos.
+- **Produção e homologação separadas:** a `stag` publica a homologação e a `main`, a produção. O commit de versão do release leva `[skip ci]` e não dispara deploy.
+- **Qualidade:** a cobertura mínima de testes subiu para 85% nas quatro métricas.
 
 ## 🛠️ Tecnologies
 
@@ -164,3 +181,32 @@ DelBicosBackend
   "phone": "15988888888"
 }
 ```
+
+### Chatbot
+
+#### 5. Visitor assistant (no login)
+
+- **Endpoint**: `/api/chat/bot/guest/message`
+- **Method**: `POST`
+- **Auth**: none (limited to 30 messages per minute per IP)
+- **Request Body**:
+
+```json
+{
+  "message": "como funciona o cancelamento?",
+  "timezone": "America/Sao_Paulo"
+}
+```
+
+- **Response**:
+
+```json
+{
+  "message": "📘 Como cancelar um agendamento\n\n...\n\nPasso a passo completo: https://docs.delbicos.com.br/cliente/cancelar/",
+  "state": "VISITANTE",
+  "requires_login": false,
+  "service_options": []
+}
+```
+
+`requires_login` pede ao app os botões de entrar e criar conta. `service_options` traz os serviços encontrados, para o app mostrar como respostas rápidas.
