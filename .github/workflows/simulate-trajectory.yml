@@ -1,9 +1,9 @@
 name: Iniciar trajeto de teste
 
 # Simula um profissional de teste indo do Panorâmico Shopping até a Fatec
-# Votorantim: uma posição a cada 3 segundos durante 1 minuto. Abra o app com o
-# cliente que tem agendamento confirmado com esse profissional e acompanhe o
-# mapa na tela do agendamento.
+# Votorantim: espera o delay escolhido e envia uma posição a cada 3 segundos
+# durante 1 minuto. Abra o app com o cliente que tem agendamento confirmado com
+# esse profissional e acompanhe o mapa na tela do agendamento.
 #
 # Como usar: Actions > "Iniciar trajeto de teste" > Run workflow, escolha o
 # profissional e o ambiente e clique em "Run workflow".
@@ -57,6 +57,18 @@ on:
         options:
           - prod
           - stag
+      delay:
+        description: Espera antes de sair, em segundos (tempo para abrir o mapa)
+        type: choice
+        required: true
+        default: "5"
+        options:
+          - "5"
+          - "10"
+          - "15"
+          - "20"
+          - "25"
+          - "30"
 
 # Um trajeto por profissional e ambiente de cada vez.
 concurrency:
@@ -88,5 +100,6 @@ jobs:
           API_URL: ${{ inputs.ambiente == 'prod' && 'https://delbicos-api-fer-aka2ararfrbmdyh8.chilecentral-01.azurewebsites.net' || 'https://delbicos-api-fer-stag.azurewebsites.net' }}
           SECRET_KEY: ${{ inputs.ambiente == 'prod' && secrets.TRAJECTORY_SECRET_KEY_PROD || secrets.TRAJECTORY_SECRET_KEY_STAG }}
           PROFESSIONAL_EMAIL: ${{ inputs.profissional }}
+          DELAY_SECONDS: ${{ inputs.delay }}
           NODE_PATH: ${{ runner.temp }}/trajeto/node_modules
         run: node scripts/simulate-trajectory.js
