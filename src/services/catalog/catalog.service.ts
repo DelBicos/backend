@@ -190,8 +190,8 @@ export async function getPublicById(rawId: unknown) {
 }
 
 /**
- * Busca semantica: o banco filtra os candidatos (fonte de verdade) e o
- * nlp-service apenas ordena por similaridade.
+ * Busca do catalogo: o banco filtra os candidatos e ordena por relevancia
+ * com a busca textual do Postgres (ver semanticSearch.service).
  */
 export async function searchSemantic(query: QueryParams) {
   const text = typeof query.q === "string" ? query.q.trim() : "";
@@ -250,12 +250,12 @@ export async function searchSemantic(query: QueryParams) {
   try {
     hits = await rankSemanticCandidates(
       text,
-      candidates.map((service) => ({ id: service.id, text: semanticDocument(service) })),
+      candidates.map((service) => ({ id: service.id, ...semanticDocument(service) })),
       { limit: rankingLimit },
     );
   } catch (error) {
     if (error instanceof SemanticSearchUnavailableError) {
-      throw new HttpError(503, "Busca semântica temporariamente indisponível. Tente novamente.");
+      throw new HttpError(503, "Busca de serviços temporariamente indisponível. Tente novamente.");
     }
     throw error;
   }

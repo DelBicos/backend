@@ -79,14 +79,14 @@ describe("disponibilidade", () => {
 });
 
 describe("semanticDocument", () => {
-  it("junta titulo, descricao, subcategoria e categoria ignorando vazios", () => {
+  it("separa titulo, subcategoria e categoria da descricao, ignorando vazios", () => {
     expect(
       semanticDocument({
         title: "Corte",
         description: "  ",
         Subcategory: { title: "Cabelo", Category: { title: "Beleza" } },
       }),
-    ).toBe("Corte. Cabelo. Beleza");
+    ).toEqual({ title: "Corte. Cabelo. Beleza", text: "" });
   });
 });
 

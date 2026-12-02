@@ -23,6 +23,7 @@ import {
   rankSemanticCandidates,
   SemanticSearchUnavailableError,
 } from "../../semanticSearch.service";
+import { semanticDocument } from "../../catalog/catalog.rules";
 import logger from "../../../utils/logger";
 import { answerFromDocs } from "../docsKnowledge.service";
 import { isHowToQuestion } from "../docsSearch.rules";
@@ -274,21 +275,17 @@ export class ColetandoServicoState implements BotStateNode {
       try {
         const semanticHits = await rankSemanticCandidates(
           query.semanticQuery,
-          services.map((service: BotCatalogService) => ({
-            id: service.id,
-            text: [
-              service.title,
-              service.description,
-              service.Subcategory?.title,
-              service.Subcategory?.Category?.title,
-              service.Professional?.description,
-            ]
-              .filter(
-                (value): value is string =>
-                  typeof value === "string" && value.trim().length > 0,
-              )
-              .join(". "),
-          })),
+          services.map((service: BotCatalogService) => {
+            const document = semanticDocument(service);
+            const professionalDescription = service.Professional?.description?.trim();
+            return {
+              id: service.id,
+              title: document.title,
+              text: [document.text, professionalDescription]
+                .filter((value) => Boolean(value))
+                .join(". "),
+            };
+          }),
           { limit: 100 },
         );
         const serviceById = new Map(
@@ -310,7 +307,7 @@ export class ColetandoServicoState implements BotStateNode {
         // fallback evita interromper um agendamento já iniciado.
         if (!(error instanceof SemanticSearchUnavailableError)) throw error;
         logger.warn(
-          "Bot: busca semântica indisponível; usando compatibilidade textual",
+          "Bot: busca de serviços no banco indisponível; usando compatibilidade textual",
           {
             userId,
           },
