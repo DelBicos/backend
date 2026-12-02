@@ -95,20 +95,20 @@ export function normalizeAvailabilities(
   }));
 }
 
-/** Texto usado para indexar o servico na busca semantica. */
+/** Textos usados para ranquear o servico na busca: principal e de apoio. */
 export function semanticDocument(service: {
   title?: string | null;
   description?: string | null;
   Subcategory?: { title?: string | null; Category?: { title?: string | null } | null } | null;
-}): string {
-  return [
-    service.title,
-    service.description,
-    service.Subcategory?.title,
-    service.Subcategory?.Category?.title,
-  ]
-    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-    .join(". ");
+}): { title: string; text: string } {
+  const join = (values: Array<string | null | undefined>) =>
+    values
+      .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+      .join(". ");
+  return {
+    title: join([service.title, service.Subcategory?.title, service.Subcategory?.Category?.title]),
+    text: join([service.description]),
+  };
 }
 
 /**

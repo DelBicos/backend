@@ -1,30 +1,32 @@
+import { QueryTypes } from "sequelize";
+import { sequelize } from "../config/database";
 import logger from "../utils/logger";
 
-const configuredTimeoutMs = Number(process.env.SEMANTIC_SEARCH_TIMEOUT_MS ?? 5000);
-const SEMANTIC_SEARCH_TIMEOUT_MS =
-  Number.isFinite(configuredTimeoutMs) && configuredTimeoutMs > 0
-    ? configuredTimeoutMs
-    : 5000;
-const NLU_SERVICE_URL = (process.env.NLU_SERVICE_URL ?? "http://nlu-service:8000").replace(/\/$/, "");
-const NLU_SERVICE_API_KEY = process.env.NLU_SERVICE_API_KEY ?? "";
-const NLU_MAX_CANDIDATES_PER_REQUEST = 500;
-const MAX_SEMANTIC_RESULTS = 500;
+const MAX_SEARCH_RESULTS = 500;
+const MAX_SEARCH_TERMS = 12;
 
 function readScore(value: string | undefined, fallback: number): number {
   const score = Number(value);
-  return Number.isFinite(score) ? Math.min(1, Math.max(-1, score)) : fallback;
+  return Number.isFinite(score) ? Math.min(1, Math.max(0, score)) : fallback;
 }
 
-/** Limiar único para catálogo e chatbot; ajuste após avaliar consultas reais. */
+/**
+ * Limiar único para catálogo e chatbot. A pontuação é a fração dos termos da
+ * consulta encontrados no serviço: termo no título, subcategoria ou categoria
+ * vale 1; termo só na descrição vale 0,5.
+ */
 export const SEMANTIC_MIN_SCORE = readScore(process.env.SEMANTIC_MIN_SCORE, 0.35);
 const configuredResultLimit = Number(process.env.SEMANTIC_SEARCH_RESULT_LIMIT ?? 200);
 export const SEMANTIC_SEARCH_RESULT_LIMIT = Number.isFinite(configuredResultLimit)
-  ? Math.min(MAX_SEMANTIC_RESULTS, Math.max(50, Math.floor(configuredResultLimit)))
+  ? Math.min(MAX_SEARCH_RESULTS, Math.max(50, Math.floor(configuredResultLimit)))
   : 200;
 
 export interface SemanticSearchCandidate {
   id: number;
-  text: string;
+  /** Texto principal: título, subcategoria e categoria. */
+  title: string;
+  /** Texto de apoio: descrição do serviço ou do profissional. */
+  text?: string;
 }
 
 export interface SemanticSearchHit {
@@ -32,117 +34,122 @@ export interface SemanticSearchHit {
   score: number;
 }
 
-interface SemanticSearchPayload {
-  results?: unknown;
-}
-
-/** Indica que a infraestrutura semântica falhou, sem expor o erro ao cliente. */
+/** Indica que a busca no banco falhou, sem expor o erro ao cliente. */
 export class SemanticSearchUnavailableError extends Error {
-  public constructor(message = "Busca semântica indisponível") {
+  public constructor(message = "Busca de serviços indisponível") {
     super(message);
     this.name = "SemanticSearchUnavailableError";
   }
 }
 
-function isValidHit(value: unknown): value is SemanticSearchHit {
-  if (!value || typeof value !== "object") return false;
-  const hit = value as Record<string, unknown>;
-  return (
-    Number.isInteger(hit.id) &&
-    typeof hit.score === "number" &&
-    Number.isFinite(hit.score) &&
-    hit.score >= -1 &&
-    hit.score <= 1
-  );
+/**
+ * Palavras que aparecem em quase toda pergunta e em quase toda descrição. O
+ * dicionário "portuguese" do Postgres já remove artigos e preposições.
+ */
+const IGNORED_TERMS = new Set([
+  "como",
+  "onde",
+  "qual",
+  "quais",
+  "quanto",
+  "profissional",
+  "profissionais",
+  "servico",
+  "servicos",
+]);
+
+function normalizeTerm(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "");
 }
 
-async function rankCandidateBatch(
-  query: string,
-  candidates: SemanticSearchCandidate[],
-  options: { limit: number; minScore: number },
-): Promise<SemanticSearchHit[]> {
-  const candidateIds = new Set(candidates.map((candidate) => candidate.id));
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), SEMANTIC_SEARCH_TIMEOUT_MS);
-
-  try {
-    const response = await fetch(`${NLU_SERVICE_URL}/semantic-search`, {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        "Content-Type": "application/json",
-        "X-API-Key": NLU_SERVICE_API_KEY,
-      },
-      body: JSON.stringify({
-        query: query.trim(),
-        candidates,
-        limit: options.limit,
-        min_score: options.minScore,
-      }),
-    });
-    if (!response.ok) {
-      logger.warn("Busca semântica: nlp-service retornou erro", {
-        status: response.status,
-      });
-      throw new SemanticSearchUnavailableError();
-    }
-
-    const payload = (await response.json()) as SemanticSearchPayload;
-    if (!Array.isArray(payload.results)) {
-      throw new SemanticSearchUnavailableError("Resposta semântica inválida");
-    }
-
-    const seenIds = new Set<number>();
-    return payload.results.filter((hit): hit is SemanticSearchHit => {
-      if (!isValidHit(hit) || !candidateIds.has(hit.id) || seenIds.has(hit.id)) {
-        return false;
-      }
-      seenIds.add(hit.id);
-      return true;
-    });
-  } catch (error: unknown) {
-    if (error instanceof SemanticSearchUnavailableError) throw error;
-    const reason = error instanceof Error && error.name === "AbortError" ? "timeout" : "erro de conexão";
-    logger.warn("Busca semântica: nlp-service indisponível", { reason });
-    throw new SemanticSearchUnavailableError();
-  } finally {
-    clearTimeout(timeout);
-  }
+/** Termos da consulta sem acento, só letras e números, sem repetição. */
+export function searchTerms(query: string): string[] {
+  const terms = normalizeTerm(query)
+    .split(/[^a-z0-9]+/)
+    .filter((term) => term.length >= 3 && !IGNORED_TERMS.has(term));
+  return Array.from(new Set(terms)).slice(0, MAX_SEARCH_TERMS);
 }
+
+// Remove acentos no SQL sem depender da extensão unaccent, que precisa ser
+// liberada à parte no Azure Database for PostgreSQL.
+const UNACCENT_FROM = "áàâãäéèêëíìîïóòôõöúùûüçñ";
+const UNACCENT_TO = "aaaaaeeeeiiiiooooouuuucn";
+const unaccent = (column: string) =>
+  `translate(lower(coalesce(${column}, '')), '${UNACCENT_FROM}', '${UNACCENT_TO}')`;
 
 /**
- * Solicita ao nlp-service apenas o ranking. Os documentos continuam vindo do
- * banco pelo back-end principal, portanto o serviço Python não acessa dados
- * nem aplica regras de autorização.
+ * Cada termo vira um prefixo já reduzido ao radical ("eletricistas" casa com
+ * "eletricista" e "elétrica"). Termos que o dicionário descarta (stopwords)
+ * geram uma consulta vazia e não entram na conta.
+ */
+const RANK_SQL = `
+  WITH candidate AS (
+    SELECT id,
+      to_tsvector('portuguese', ${unaccent("title")}) AS head,
+      to_tsvector('portuguese', ${unaccent("text")}) AS body
+    FROM json_to_recordset($1::json) AS c(id integer, title text, text text)
+  ),
+  term AS (
+    SELECT q FROM (
+      SELECT to_tsquery('portuguese', t || ':*') AS q FROM unnest($2::text[]) AS t
+    ) AS terms
+    WHERE numnode(q) > 0
+  ),
+  scored AS (
+    SELECT candidate.id,
+      SUM(CASE WHEN candidate.head @@ term.q THEN 1
+               WHEN candidate.body @@ term.q THEN 0.5
+               ELSE 0 END) / (SELECT count(*) FROM term) AS score
+    FROM candidate CROSS JOIN term
+    GROUP BY candidate.id
+  )
+  SELECT id, round(score::numeric, 6)::float AS score
+  FROM scored
+  WHERE score >= $3
+  ORDER BY score DESC, id ASC
+  LIMIT $4
+`;
+
+/**
+ * Ordena os serviços candidatos pela busca textual do Postgres. Os
+ * candidatos já vêm filtrados do banco pelo chamador; aqui só se calcula a
+ * relevância, sem carregar nenhum modelo em memória.
  */
 export async function rankSemanticCandidates(
   query: string,
   candidates: SemanticSearchCandidate[],
   options: { limit?: number; minScore?: number } = {},
 ): Promise<SemanticSearchHit[]> {
-  const validCandidates = candidates.filter(
-    (candidate) =>
-      Number.isInteger(candidate.id) && candidate.id > 0 && candidate.text.trim().length > 0,
-  );
-  if (validCandidates.length === 0) return [];
+  const validCandidates = candidates
+    .filter((candidate) => Number.isInteger(candidate.id) && candidate.id > 0)
+    .map((candidate) => ({
+      id: candidate.id,
+      title: candidate.title ?? "",
+      text: candidate.text ?? "",
+    }))
+    .filter((candidate) => `${candidate.title}${candidate.text}`.trim().length > 0);
+  const terms = searchTerms(query);
+  if (validCandidates.length === 0 || terms.length === 0) return [];
 
-  const requestOptions = {
-    limit: Math.min(MAX_SEMANTIC_RESULTS, Math.max(1, options.limit ?? 20)),
-    minScore: readScore(options.minScore?.toString(), SEMANTIC_MIN_SCORE),
-  };
-  const batches: SemanticSearchCandidate[][] = [];
-  for (let index = 0; index < validCandidates.length; index += NLU_MAX_CANDIDATES_PER_REQUEST) {
-    batches.push(validCandidates.slice(index, index + NLU_MAX_CANDIDATES_PER_REQUEST));
+  if (sequelize.getDialect() !== "postgres") {
+    throw new SemanticSearchUnavailableError("Busca de serviços exige PostgreSQL");
   }
 
-  // O nlp-service compartilha um único modelo pesado. Processar lotes em
-  // sequência evita picos de CPU/RAM quando o catálogo crescer.
-  const hits: SemanticSearchHit[] = [];
-  for (const batch of batches) {
-    hits.push(...await rankCandidateBatch(query, batch, requestOptions));
+  const limit = Math.min(MAX_SEARCH_RESULTS, Math.max(1, options.limit ?? 20));
+  const minScore = readScore(options.minScore?.toString(), SEMANTIC_MIN_SCORE);
+  try {
+    const rows = await sequelize.query<{ id: number; score: number }>(RANK_SQL, {
+      bind: [JSON.stringify(validCandidates), terms, minScore, limit],
+      type: QueryTypes.SELECT,
+    });
+    return rows.map((row) => ({ id: Number(row.id), score: Number(row.score) }));
+  } catch (error: unknown) {
+    logger.warn("Busca de serviços: falha na consulta ao banco", {
+      reason: error instanceof Error ? error.message : "erro desconhecido",
+    });
+    throw new SemanticSearchUnavailableError();
   }
-  return hits
-    .flat()
-    .sort((left, right) => right.score - left.score || left.id - right.id)
-    .slice(0, requestOptions.limit);
 }

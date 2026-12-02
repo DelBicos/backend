@@ -1,68 +1,80 @@
+jest.mock("../../config/database", () => ({
+  sequelize: { getDialect: jest.fn(() => "postgres"), query: jest.fn() },
+}));
+
+import { sequelize } from "../../config/database";
 import {
   rankSemanticCandidates,
+  searchTerms,
   SemanticSearchUnavailableError,
 } from "../semanticSearch.service";
 
-describe("rankSemanticCandidates", () => {
-  const originalFetch = (global as any).fetch;
+const query = sequelize.query as unknown as jest.Mock;
+const getDialect = sequelize.getDialect as unknown as jest.Mock;
 
-  afterEach(() => {
-    (global as any).fetch = originalFetch;
-    jest.restoreAllMocks();
-  });
-
-  it("envia os candidatos ao nlp-service e mantém somente resultados válidos", async () => {
-    const fetchMock = jest.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        results: [
-          { id: 2, score: 0.87 },
-          { id: 999, score: 0.99 },
-          { id: 2, score: 0.7 },
-        ],
-      }),
-    });
-    (global as any).fetch = fetchMock;
-
-    const results = await rankSemanticCandidates("montar um armário", [
-      { id: 1, text: "Limpeza residencial" },
-      { id: 2, text: "Montagem de móveis" },
+describe("searchTerms", () => {
+  it("remove acentos, palavras genéricas, termos curtos e repetidos", () => {
+    expect(searchTerms("Como chamar um profissional? Mecânico, mecânico de carro!")).toEqual([
+      "chamar",
+      "mecanico",
+      "carro",
     ]);
+  });
+});
 
-    expect(results).toEqual([{ id: 2, score: 0.87 }]);
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringMatching(/\/semantic-search$/),
-      expect.objectContaining({ method: "POST" }),
-    );
+describe("rankSemanticCandidates", () => {
+  beforeEach(() => {
+    query.mockReset();
+    getDialect.mockReturnValue("postgres");
   });
 
-  it("falha de forma controlada quando o nlp-service não está disponível", async () => {
-    (global as any).fetch = jest.fn().mockRejectedValue(new Error("connection refused"));
+  it("ranqueia no Postgres com os candidatos, os termos e o limiar", async () => {
+    query.mockResolvedValue([{ id: "2", score: "1" }]);
+
+    const results = await rankSemanticCandidates(
+      "Eletricista",
+      [
+        { id: 1, title: "Limpeza residencial" },
+        { id: 2, title: "Eletricista. Reparos", text: "Troca de tomadas" },
+        { id: 0, title: "inválido" },
+      ],
+      { limit: 10, minScore: 0.5 },
+    );
+
+    expect(results).toEqual([{ id: 2, score: 1 }]);
+    const [sql, options] = query.mock.calls[0];
+    expect(sql).toContain("to_tsquery('portuguese'");
+    expect(options.bind).toEqual([
+      JSON.stringify([
+        { id: 1, title: "Limpeza residencial", text: "" },
+        { id: 2, title: "Eletricista. Reparos", text: "Troca de tomadas" },
+      ]),
+      ["eletricista"],
+      0.5,
+      10,
+    ]);
+  });
+
+  it("não consulta o banco sem termos úteis ou sem candidatos", async () => {
+    await expect(rankSemanticCandidates("como um profissional", [{ id: 1, title: "X" }])).resolves.toEqual([]);
+    await expect(rankSemanticCandidates("chaveiro", [])).resolves.toEqual([]);
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it("falha de forma controlada quando a consulta ao banco falha", async () => {
+    query.mockRejectedValue(new Error("connection refused"));
 
     await expect(
-      rankSemanticCandidates("montar um armário", [{ id: 2, text: "Montagem" }]),
+      rankSemanticCandidates("montagem", [{ id: 2, title: "Montagem" }]),
     ).rejects.toBeInstanceOf(SemanticSearchUnavailableError);
   });
 
-  it("processa lotes grandes em sequência para não sobrecarregar o nlp-service", async () => {
-    let resolveFirstResponse!: (value: unknown) => void;
-    const firstResponse = new Promise((resolve) => { resolveFirstResponse = resolve; });
-    const fetchMock = jest
-      .fn()
-      .mockReturnValueOnce(firstResponse)
-      .mockResolvedValue({ ok: true, json: async () => ({ results: [] }) });
-    (global as any).fetch = fetchMock;
+  it("exige PostgreSQL", async () => {
+    getDialect.mockReturnValue("mysql");
 
-    const candidates = Array.from({ length: 501 }, (_, index) => ({
-      id: index + 1,
-      text: `Serviço ${index + 1}`,
-    }));
-    const ranking = rankSemanticCandidates("montagem", candidates);
-    await Promise.resolve();
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    resolveFirstResponse({ ok: true, json: async () => ({ results: [] }) });
-    await expect(ranking).resolves.toEqual([]);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await expect(
+      rankSemanticCandidates("montagem", [{ id: 2, title: "Montagem" }]),
+    ).rejects.toBeInstanceOf(SemanticSearchUnavailableError);
+    expect(query).not.toHaveBeenCalled();
   });
 });
