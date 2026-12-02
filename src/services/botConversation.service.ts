@@ -359,6 +359,19 @@ export async function processMessage(
     };
   }
 
+  // Dúvida de uso que a busca de serviço não resolveu ("como chamar um
+  // profissional?", "como virar profissional?"). O NLU costuma ler essas
+  // perguntas como pedido de agendamento e a busca recebe só a palavra
+  // extraída, então a checagem usa a mensagem original: com página na
+  // documentação, ela responde e a conversa volta ao início.
+  if (result.serviceSearchOutcome === "NOT_FOUND" && isHowToQuestion(trimmedMessage)) {
+    const docsReply = await answerFromDocs(trimmedMessage);
+    if (docsReply) {
+      session.context = {};
+      result = { reply: docsReply, nextState: BotState.INICIO, contextUpdate: {} };
+    }
+  }
+
   // 5. Salva resposta do bot no histórico
   await BotSessionManager.createMessage(session.id, "bot", result.reply);
 
