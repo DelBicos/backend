@@ -23,6 +23,9 @@ jest.mock("../../../semanticSearch.service", () => ({
   rankSemanticCandidates: jest.fn(),
   SemanticSearchUnavailableError: class SemanticSearchUnavailableError extends Error {},
 }));
+jest.mock("../../docsKnowledge.service", () => ({
+  answerFromDocs: jest.fn().mockResolvedValue(null),
+}));
 jest.mock("../../../../utils/logger", () => ({
   __esModule: true,
   default: { warn: jest.fn() },
@@ -40,6 +43,7 @@ import {
   SemanticSearchUnavailableError,
 } from "../../../semanticSearch.service";
 import { ColetandoServicoState } from "../ColetandoServicoState";
+import { answerFromDocs } from "../../docsKnowledge.service";
 
 function serviceFixture(
   id: number,
@@ -1528,4 +1532,53 @@ describe("ColetandoServicoState", () => {
   );
 });
 
+describe("ColetandoServicoState com dúvida de uso", () => {
+  beforeEach(() => {
+    (ServiceModel.findAll as jest.Mock).mockResolvedValue([]);
+    (SubCategoryModel.findAll as jest.Mock).mockResolvedValue([]);
+    (CategoryModel.findAll as jest.Mock).mockResolvedValue([]);
+    (rankSemanticCandidates as jest.Mock).mockResolvedValue([]);
+  });
 
+  it("responde com a documentação e sai da busca quando a pergunta não é um serviço", async () => {
+    (answerFromDocs as jest.Mock).mockResolvedValueOnce("📘 Como se tornar profissional");
+
+    const result = await new ColetandoServicoState().handle(
+      "Como virar profissional?",
+      { intent: "FALLBACK", entities: {}, confidence: 0.8 },
+      { context: { pendingAction: "CREATE" } } as BotChatSessionModel,
+      1,
+    );
+
+    expect(answerFromDocs).toHaveBeenCalledWith("Como virar profissional?");
+    expect(result.reply).toBe("📘 Como se tornar profissional");
+    expect(result.nextState).toBe("INICIO");
+  });
+
+  it("mantém a mensagem de serviço quando a documentação não tem resposta", async () => {
+    (answerFromDocs as jest.Mock).mockResolvedValueOnce(null);
+
+    const result = await new ColetandoServicoState().handle(
+      "Como funciona o xyz?",
+      { intent: "FALLBACK", entities: {}, confidence: 0.8 },
+      { context: { pendingAction: "CREATE" } } as BotChatSessionModel,
+      1,
+    );
+
+    expect(result.reply).toContain("Não consegui identificar um serviço disponível");
+    expect(result.nextState).toBe("COLETANDO_SERVICO");
+  });
+
+  it("não consulta a documentação para um termo que não é pergunta", async () => {
+    (answerFromDocs as jest.Mock).mockClear();
+
+    await new ColetandoServicoState().handle(
+      "xyz",
+      { intent: "FALLBACK", entities: {}, confidence: 0.8 },
+      { context: { pendingAction: "CREATE" } } as BotChatSessionModel,
+      1,
+    );
+
+    expect(answerFromDocs).not.toHaveBeenCalled();
+  });
+});
