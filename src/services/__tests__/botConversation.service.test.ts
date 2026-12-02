@@ -774,6 +774,51 @@ describe("processMessage - dúvidas de uso respondidas pela documentação", () 
     expect(answerFromDocs).not.toHaveBeenCalled();
   });
 
+  it("responde com a documentação quando a busca de serviço não acha a pergunta", async () => {
+    (BotSessionManager.getOrCreateSession as jest.Mock).mockResolvedValue({
+      ...session(),
+      state: "COLETANDO_SERVICO",
+      context: { pendingAction: "CREATE" },
+    });
+    (analyzeMessage as jest.Mock).mockResolvedValue({
+      intent: "AGENDAR",
+      entities: { service: "profissional" },
+      confidence: 0.6,
+    });
+    (BotMessageRouter.route as jest.Mock).mockResolvedValue({
+      reply: "Não consegui identificar um serviço disponível a partir dessa mensagem.",
+      nextState: "COLETANDO_SERVICO",
+      contextUpdate: {},
+      serviceSearchOutcome: "NOT_FOUND",
+    });
+    (answerFromDocs as jest.Mock).mockResolvedValue("📘 Como encontrar um serviço");
+
+    const result = await processMessage(1, "auth-1", "como chamar um profissional?", 90);
+
+    expect(answerFromDocs).toHaveBeenCalledWith("como chamar um profissional?");
+    expect(result).toMatchObject({ state: "INICIO", message: "📘 Como encontrar um serviço" });
+  });
+
+  it("mantém a resposta da busca quando a mensagem não é pergunta", async () => {
+    (BotSessionManager.getOrCreateSession as jest.Mock).mockResolvedValue({
+      ...session(),
+      state: "COLETANDO_SERVICO",
+      context: { pendingAction: "CREATE" },
+    });
+    (analyzeMessage as jest.Mock).mockResolvedValue({ intent: "FALLBACK", entities: {}, confidence: 0.2 });
+    (BotMessageRouter.route as jest.Mock).mockResolvedValue({
+      reply: "Não consegui identificar um serviço disponível a partir dessa mensagem.",
+      nextState: "COLETANDO_SERVICO",
+      contextUpdate: {},
+      serviceSearchOutcome: "NOT_FOUND",
+    });
+
+    const result = await processMessage(1, "auth-1", "xyz", 90);
+
+    expect(answerFromDocs).not.toHaveBeenCalled();
+    expect(result.message).toContain("Não consegui identificar um serviço");
+  });
+
   it("não consulta a documentação no meio de um fluxo", async () => {
     (BotSessionManager.getOrCreateSession as jest.Mock).mockResolvedValue({
       ...session(),
