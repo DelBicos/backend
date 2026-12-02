@@ -24,6 +24,8 @@ import {
   SemanticSearchUnavailableError,
 } from "../../semanticSearch.service";
 import logger from "../../../utils/logger";
+import { answerFromDocs } from "../docsKnowledge.service";
+import { isHowToQuestion } from "../docsSearch.rules";
 import {
   canonicalizeServiceToken,
   groupServiceOptions,
@@ -329,6 +331,17 @@ export class ColetandoServicoState implements BotStateNode {
     }
 
     if (scoredServices.length === 0) {
+      // Dúvida de uso no meio da busca ("como virar profissional?"): responde
+      // com a documentação e sai da busca, em vez de pedir um tipo de serviço.
+      const docsReply = isHowToQuestion(userMessage) ? await answerFromDocs(userMessage) : null;
+      if (docsReply) {
+        return {
+          reply: docsReply,
+          nextState: "INICIO",
+          contextUpdate: clearedServiceSearchContext(),
+          serviceSearchOutcome: "NOT_FOUND",
+        };
+      }
       return {
         reply:
           "Não consegui identificar um serviço disponível a partir dessa mensagem. " +
